@@ -1730,7 +1730,8 @@ export async function getFlatRecentlyAddedMedia({
     // download that preserves its original mtime arrives already years old. A
     // prod audit of the top 100 movies found 25 within a day of their real add
     // date. initialDiscoveryDate is seeded once and never moved by anything
-    // that later happens to the file (src/utils/sync/core/discovery.ts).
+    // that later happens to the file; only a movie that had no video and
+    // arrives again is re-dated (src/utils/sync/core/discovery.ts).
     // Backed by recently_added_index on FlatMovies and FlatEpisodes.
     const RECENTLY_ADDED_SORT = { initialDiscoveryDate: -1, mediaLastModified: -1 }
 

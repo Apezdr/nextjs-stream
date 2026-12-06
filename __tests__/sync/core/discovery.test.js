@@ -13,9 +13,13 @@ import {
   applyFirstSeen,
   resolveFirstSeen,
   claimDiscovery,
+  arrivalDate,
+  resolveReplacedFirstSeen,
 } from '@src/utils/sync/core/discovery'
 
 const NOW = new Date('2026-09-21T12:00:00.000Z')
+// A sync pass that runs after the arrival the arrivalDate cases describe.
+const NOW_AFTER_ARRIVAL = new Date('2026-11-17T00:12:00.000Z')
 const SERVER = 'server-a'
 
 describe('seedDiscovery', () => {
@@ -190,5 +194,86 @@ describe('claimDiscovery', () => {
     for (const order of [['server-a', 'server-b', 'server-c'], ['server-c', 'server-b', 'server-a'], ['server-b', 'server-c', 'server-a']]) {
       expect(settle(order)).toEqual({ initialDiscoveryDate: EARLY, initialDiscoveryServer: 'server-a' })
     }
+  })
+})
+
+describe('resolveReplacedFirstSeen', () => {
+  it('reads the date the backend says its firstSeen replaced', () => {
+    const identity = { id: 'mid:abc', firstSeen: '2026-11-17T00:09:05.000Z', replacedFirstSeen: '2026-10-05T05:45:03.308Z' }
+    expect(resolveReplacedFirstSeen(identity)).toEqual(new Date('2026-10-05T05:45:03.308Z'))
+  })
+
+  it('is null for a payload without one, which is every title whose date never moved', () => {
+    expect(resolveReplacedFirstSeen({ id: 'mid:abc', firstSeen: '2026-11-17T00:09:05.000Z' })).toBeNull()
+    expect(resolveReplacedFirstSeen({ replacedFirstSeen: null })).toBeNull()
+    expect(resolveReplacedFirstSeen({ replacedFirstSeen: 'soon' })).toBeNull()
+    expect(resolveReplacedFirstSeen({ replacedFirstSeen: 1753502106566 })).toBeNull()
+    expect(resolveReplacedFirstSeen(null)).toBeNull()
+  })
+})
+
+describe('arrivalDate', () => {
+  const HELD = new Date('2026-10-05T05:45:03.308Z')
+  const LATER = new Date('2026-11-17T00:09:05.000Z')
+  // A title whose document holds no video, the pass that writes it, and a
+  // backend that says its date replaced the one we hold. NOW is the pass.
+  const arriving = {
+    current: HELD,
+    incoming: LATER,
+    replaced: new Date(HELD),
+    titleHasVideo: false,
+    bringsVideo: true,
+    now: NOW_AFTER_ARRIVAL,
+  }
+
+  it('is the backend\'s date: it moved it, and this pass gives a title with no video its video', () => {
+    expect(arrivalDate(arriving)).toEqual(LATER)
+  })
+
+  it('is NOT an arrival on a later date alone — the backend has to say it moved it', () => {
+    // A title from before the sidecars: we hold 2023, the backend's unmoved
+    // date is the rollout's. An upgrade caught with the folder empty must not
+    // re-date it, and neither must a backend that lost its sidecars.
+    const preRollout = { ...arriving, current: new Date('2023-05-01T00:00:00.000Z'), replaced: null }
+    expect(arrivalDate(preRollout)).toBeNull()
+    expect(arrivalDate({ ...arriving, replaced: null })).toBeNull()
+  })
+
+  it('takes the moved date for a title that holds an earlier one of its own', () => {
+    // The same pre-rollout title after a real gap: the backend replaced the
+    // rollout date, which we never held.
+    const preRollout = { ...arriving, current: new Date('2023-05-01T00:00:00.000Z'), replaced: new Date('2026-07-26T00:00:00.000Z') }
+    expect(arrivalDate(preRollout)).toEqual(LATER)
+  })
+
+  it('ignores a replaced date that is not earlier than the date it is said to have replaced', () => {
+    expect(arrivalDate({ ...arriving, replaced: new Date(LATER) })).toBeNull()
+    expect(arrivalDate({ ...arriving, replaced: new Date('2027-01-01T00:00:00.000Z') })).toBeNull()
+  })
+
+  it('is NEVER an arrival for a title that holds a video, whatever the backend says', () => {
+    expect(arrivalDate({ ...arriving, titleHasVideo: true })).toBeNull()
+  })
+
+  it('is not an arrival in a pass that does not leave the title with a video', () => {
+    // A server without the video, one another server outranks for it, or an
+    // admin lock that keeps the URL empty.
+    expect(arrivalDate({ ...arriving, bringsVideo: false })).toBeNull()
+  })
+
+  it('leaves a date that is not later, or no date, to the other rules', () => {
+    expect(arrivalDate({ ...arriving, incoming: new Date(HELD), replaced: new Date('2026-01-01T00:00:00.000Z') })).toBeNull()
+    expect(arrivalDate({ ...arriving, current: new Date('2026-11-20T00:00:00.000Z') })).toBeNull()
+    expect(arrivalDate({ ...arriving, incoming: null })).toBeNull()
+    expect(arrivalDate({ ...arriving, current: undefined })).toBeNull()
+  })
+
+  it('is the pass, not the backend\'s date, when the backend\'s clock runs ahead of it', () => {
+    // The backend dated the arrival six hours after this pass. A title cannot
+    // have arrived later than the pass that writes its video.
+    const pass = new Date('2026-11-16T18:09:05.000Z')
+    expect(arrivalDate({ ...arriving, now: pass })).toEqual(pass)
+    // And it is still no arrival if that is not later than the date held.
+    expect(arrivalDate({ ...arriving, now: new Date(HELD) })).toBeNull()
   })
 })

@@ -493,7 +493,8 @@ export class MovieSyncService {
     }
     
     // One rule for movies and TV (core/discovery.ts): a document that predates
-    // the field is healed from its createdAt; a date already held never moves.
+    // the field is healed from its createdAt; seeding never moves a date
+    // already held.
     healedFields.push(
       ...seedDiscovery(normalizedMovie, existingMovie, run.serverConfig.id, new Date())
     )

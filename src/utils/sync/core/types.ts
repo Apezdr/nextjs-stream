@@ -262,8 +262,9 @@ export interface BaseMediaEntity {
   // on. NOT createdAt (a document-lifecycle stamp that resets when a doc is
   // deleted and re-created) and NOT mediaLastModified (file mtime, which a
   // quality upgrade bumps and a preserved download mtime buries). Seeded once,
-  // never moved later, earlier-wins against the backend's sidecar date — the
-  // whole rule lives in core/discovery.ts. `initialDiscoveryServer` is a server
+  // earlier-wins against the backend's sidecar date, and moved later only when
+  // a movie that had no video arrives again — the whole rule lives in
+  // core/discovery.ts. `initialDiscoveryServer` is a server
   // id, or the sentinels 'backfill' / 'manual'.
   initialDiscoveryDate?: Date
   initialDiscoveryServer?: string

@@ -1314,6 +1314,280 @@ describe('the library-add date with two servers', () => {
 
 // ---------------------------------------------------------------- a hand-over to a file not probed yet
 
+describe('the library-add date of a title that had no video', () => {
+  // The dates are the backend's. Its sidecar keeps the day the folder was
+  // first seen and moves it only for an arrival: a video that comes after its
+  // grace period and is not the file that went. When it moves the date it
+  // publishes the one it replaced beside it (mediaIdentity.replacedFirstSeen).
+  const FIRST = '2024-10-05T05:45:03.308Z'
+  const ARRIVED = '2024-11-17T00:09:05.000Z'
+  const identity = (firstSeen, replacedFirstSeen) => ({
+    id: 'mid:abc', scheme: 'mid', firstSeen, ...(replacedFirstSeen ? { replacedFirstSeen } : {}),
+  })
+  /** A video in a folder the backend dates `firstSeen` and has never re-dated. */
+  const seenOn = (firstSeen, over = {}) => withVideo({ mediaIdentity: identity(firstSeen), ...over })
+  /** A video the backend dated `firstSeen` when it arrived, replacing `replaced`. */
+  const arrivedOn = (firstSeen, replaced, over = {}) =>
+    withVideo({ mediaIdentity: identity(firstSeen, replaced), ...over })
+  const emptySince = (firstSeen) => ({ ...withoutVideo(), mediaIdentity: identity(firstSeen) })
+  const dateOf = (doc) => new Date(doc.initialDiscoveryDate).toISOString()
+
+  /** A folder that got a file, lost it, and is still in the library without one. */
+  async function titleThatLostItsVideo() {
+    const docs = []
+    await run(docs, { A: seenOn(FIRST) }, ['A'])
+    await run(docs, { A: emptySince(FIRST) }, ['A'])
+    expect(docs[0].videoURL).toBeNull()
+    expect(dateOf(docs[0])).toBe(FIRST)
+    return docs
+  }
+
+  it('arrives with the date of the video that ends the gap, and keeps it', async () => {
+    const docs = await titleThatLostItsVideo()
+    const arrival = arrivedOn(ARRIVED, FIRST, { file: 'The Matrix 2160p.mkv' })
+    await run(docs, { A: arrival }, ['A'])
+
+    expect(docs[0].videoURL).toMatch(/2160p/)
+    expect(dateOf(docs[0])).toBe(ARRIVED)
+    expect(docs[0].initialDiscoveryServer).toBe('A')
+
+    // The same payload again, and then an upgrade, move nothing.
+    await run(docs, { A: arrival }, ['A'])
+    await run(docs, { A: arrivedOn(ARRIVED, FIRST, { file: 'The Matrix Remux.mkv' }) }, ['A'])
+    expect(dateOf(docs[0])).toBe(ARRIVED)
+  })
+
+  it('keeps its date when the backend did not move its own (an upgrade caught with the folder empty)', async () => {
+    const docs = await titleThatLostItsVideo()
+    await run(docs, { A: seenOn(FIRST, { file: 'The Matrix Remux.mkv' }) }, ['A'])
+
+    expect(docs[0].videoURL).toMatch(/Remux/)
+    expect(dateOf(docs[0])).toBe(FIRST)
+  })
+
+  describe('a title from before the sidecars, which holds an earlier date than the backend does', () => {
+    // The document carries its creation date; the backend's sidecar, written
+    // at the rollout, carries the rollout's. The backend's date is LATER than
+    // ours without ever having moved.
+    const OURS = '2023-05-01T00:00:00.000Z'
+    const ROLLOUT = '2024-07-26T00:00:00.000Z'
+
+    async function oldTitleThatLostItsVideo() {
+      const docs = []
+      await run(docs, { A: seenOn(ROLLOUT) }, ['A'])
+      Object.assign(docs[0], { initialDiscoveryDate: OURS, initialDiscoveryServer: 'backfill' })
+      await run(docs, { A: emptySince(ROLLOUT) }, ['A'])
+      expect(docs[0].videoURL).toBeNull()
+      expect(dateOf(docs[0])).toBe(OURS)
+      return docs
+    }
+
+    it('keeps its date through an upgrade caught with the folder empty', async () => {
+      const docs = await oldTitleThatLostItsVideo()
+      await run(docs, { A: seenOn(ROLLOUT, { file: 'The Matrix Remux.mkv' }) }, ['A'])
+
+      expect(docs[0].videoURL).toMatch(/Remux/)
+      expect(dateOf(docs[0])).toBe(OURS)
+      expect(docs[0].initialDiscoveryServer).toBe('backfill')
+    })
+
+    it('keeps its date when the same file comes back (a mount that returned)', async () => {
+      const docs = await oldTitleThatLostItsVideo()
+      await run(docs, { A: seenOn(ROLLOUT) }, ['A'])
+
+      expect(docs[0].videoURL).toBe(A_URL)
+      expect(dateOf(docs[0])).toBe(OURS)
+    })
+
+    it('arrives when the backend says its date moved', async () => {
+      const docs = await oldTitleThatLostItsVideo()
+      await run(docs, { A: arrivedOn(ARRIVED, ROLLOUT, { file: 'The Matrix 2160p.mkv' }) }, ['A'])
+
+      expect(dateOf(docs[0])).toBe(ARRIVED)
+      expect(docs[0].initialDiscoveryServer).toBe('A')
+    })
+  })
+
+  it('arrives when a folder that never held a video gets its first one', async () => {
+    const docs = []
+    await run(docs, { A: emptySince(FIRST) }, ['A'])
+    expect(dateOf(docs[0])).toBe(FIRST)
+    await run(docs, { A: arrivedOn(ARRIVED, FIRST) }, ['A'])
+
+    expect(dateOf(docs[0])).toBe(ARRIVED)
+  })
+
+  it('is NEVER moved later for a title that holds a video, whatever the backend says', async () => {
+    const docs = []
+    await run(docs, { A: seenOn(FIRST) }, ['A'])
+    // A backend that lost its sidecars re-dates every folder to its next scan;
+    // one whose sidecar was restored from a backup may even say it moved it.
+    await run(docs, { A: seenOn(ARRIVED) }, ['A'])
+    await run(docs, { A: arrivedOn(ARRIVED, FIRST, { file: 'The Matrix Remux.mkv' }) }, ['A'])
+
+    expect(dateOf(docs[0])).toBe(FIRST)
+  })
+
+  it('is not moved by a later date the backend does not say it moved, even with no video held', async () => {
+    // The backend lost its sidecars while the folder was empty.
+    const docs = await titleThatLostItsVideo()
+    await run(docs, { A: seenOn(ARRIVED, { file: 'The Matrix 2160p.mkv' }) }, ['A'])
+
+    expect(docs[0].videoURL).toMatch(/2160p/)
+    expect(dateOf(docs[0])).toBe(FIRST)
+  })
+
+  it('is not moved while an admin lock keeps the video URL empty: no video landed', async () => {
+    const docs = await titleThatLostItsVideo()
+    docs[0].lockedFields = { videoURL: true }
+    await run(docs, { A: arrivedOn(ARRIVED, FIRST, { file: 'The Matrix 2160p.mkv' }) }, ['A'])
+
+    expect(docs[0].videoURL).toBeNull()
+    expect(dateOf(docs[0])).toBe(FIRST)
+  })
+
+  it('is not handed an old arrival by a later upgrade caught with the folder empty', async () => {
+    // The backend's arrival was not taken when it happened: this library was
+    // not syncing through the gap, so its document never lost its video.
+    const docs = []
+    await run(docs, { A: seenOn(FIRST) }, ['A'])
+    await run(docs, { A: arrivedOn(ARRIVED, FIRST, { file: 'The Matrix 2160p.mkv' }) }, ['A'])
+    expect(dateOf(docs[0])).toBe(FIRST)
+
+    // Weeks later a scan catches an upgrade mid-swap. The backend stops
+    // saying it moved its date the moment it finds the folder empty, so the
+    // file that follows carries the arrival's date and nothing that says so.
+    await run(docs, { A: emptySince(ARRIVED) }, ['A'])
+    expect(docs[0].videoURL).toBeNull()
+    await run(docs, { A: seenOn(ARRIVED, { file: 'The Matrix Remux.mkv' }) }, ['A'])
+
+    expect(docs[0].videoURL).toMatch(/Remux/)
+    expect(dateOf(docs[0])).toBe(FIRST)
+  })
+
+  describe('when the backend\'s clock is ahead', () => {
+    const ahead = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString()
+
+    it('does not give a new title a date in the future', async () => {
+      const docs = []
+      await run(docs, { A: seenOn(ahead()) }, ['A'])
+
+      expect(new Date(docs[0].initialDiscoveryDate).getTime()).toBeLessThanOrEqual(Date.now())
+    })
+
+    it('dates an arrival the pass that writes its video, not later', async () => {
+      const docs = await titleThatLostItsVideo()
+      const before = Date.now()
+      await run(docs, { A: arrivedOn(ahead(), FIRST, { file: 'The Matrix 2160p.mkv' }) }, ['A'])
+
+      const stored = new Date(docs[0].initialDiscoveryDate).getTime()
+      expect(stored).toBeGreaterThanOrEqual(before)
+      expect(stored).toBeLessThanOrEqual(Date.now())
+      // And the same payload on later runs leaves it there.
+      const settledDate = dateOf(docs[0])
+      await run(docs, { A: arrivedOn(ahead(), FIRST, { file: 'The Matrix 2160p.mkv' }) }, ['A'])
+      expect(dateOf(docs[0])).toBe(settledDate)
+    })
+  })
+
+  describe('with two servers that both have the video when the gap ends', () => {
+    const BETWEEN = '2024-11-10T00:00:00.000Z'
+    const BEFORE = '2024-09-01T00:00:00.000Z'
+    // [what the two servers hold, A's payload, B's payload, the date and the server the title ends on]
+    const CASES = [
+      ['the owner saw it later than the other server', arrivedOn(ARRIVED, FIRST), arrivedOn(BETWEEN, FIRST), BETWEEN, 'B'],
+      ['the owner saw it first', arrivedOn(BETWEEN, FIRST), arrivedOn(ARRIVED, FIRST), BETWEEN, 'A'],
+      ['the other server holds a date from before the gap', arrivedOn(ARRIVED, FIRST), seenOn(BEFORE), BEFORE, 'B'],
+    ]
+
+    it.each(CASES)('ends on the earliest date a server with the video holds, in either order: %s', async (_name, onA, onB, expected, server) => {
+      const payloads = { A: onA, B: onB }
+      const settledIn = async (order) => {
+        const docs = await titleThatLostItsVideo()
+        // Two runs: a server synced before the owner wrote the video is heard
+        // again on the second (the owner's write drops its gate).
+        await run(docs, payloads, order)
+        await run(docs, payloads, order)
+        return docs[0]
+      }
+      const [ab, ba] = [await settledIn(['A', 'B']), await settledIn(['B', 'A'])]
+
+      expect(dateOf(ab)).toBe(expected)
+      expect(ab.initialDiscoveryServer).toBe(server)
+      expect(ab.videoSource).toBe('A')
+      expect(settled(ba)).toEqual(settled(ab))
+    })
+
+    it.each(ORDERS)('takes the earlier of two moved dates when the date on record was the other server\'s, synced %s then %s', async (...order) => {
+      // B saw the title first, so the date on record is B's. Both servers lose
+      // the file, and both get a new one after their grace period.
+      const docs = []
+      await run(docs, { A: seenOn(FIRST), B: seenOn(BEFORE) }, order)
+      expect(docs[0].initialDiscoveryServer).toBe('B')
+      await run(docs, { A: emptySince(FIRST), B: emptySince(BEFORE) }, order)
+      expect(docs[0].videoURL).toBeNull()
+
+      const payloads = { A: arrivedOn(BETWEEN, FIRST), B: arrivedOn(ARRIVED, BEFORE) }
+      await run(docs, payloads, order)
+      await run(docs, payloads, order)
+
+      expect(dateOf(docs[0])).toBe(BETWEEN)
+      expect(docs[0].initialDiscoveryServer).toBe('A')
+    })
+
+    it('is decided by the owner\'s pass, and a server synced before it is heard again afterwards', async () => {
+      const docs = await titleThatLostItsVideo()
+      const payloads = { A: arrivedOn(ARRIVED, FIRST), B: arrivedOn(BETWEEN, FIRST) }
+      await pass(docs, 'B', payloads)
+      // B has the video and is not its owner: its later date moves nothing.
+      expect(docs[0].videoURL).toBeNull()
+      expect(dateOf(docs[0])).toBe(FIRST)
+
+      await pass(docs, 'A', payloads)
+      expect(dateOf(docs[0])).toBe(ARRIVED)
+
+      // A's write dropped B's gate, so B is not skipped and its earlier date wins.
+      await pass(docs, 'B', payloads)
+      expect(dateOf(docs[0])).toBe(BETWEEN)
+      expect(docs[0].initialDiscoveryServer).toBe('B')
+    })
+  })
+
+  describe('with three servers that all have the video when the gap ends', () => {
+    const BETWEEN = '2024-11-10T00:00:00.000Z'
+    const BEFORE = '2024-09-01T00:00:00.000Z'
+    const AFTER = '2024-11-20T00:00:00.000Z'
+    const ALL_ORDERS = [
+      ['A', 'B', 'C'], ['A', 'C', 'B'], ['B', 'A', 'C'], ['B', 'C', 'A'], ['C', 'A', 'B'], ['C', 'B', 'A'],
+    ]
+    // [what the servers hold, their payloads, the date and the server the title ends on]
+    const CASES = [
+      ['every server moved its date', { A: arrivedOn(ARRIVED, FIRST), B: arrivedOn(BETWEEN, FIRST), C: arrivedOn(AFTER, FIRST) }, BETWEEN, 'B'],
+      ['only the owner moved its date', { A: arrivedOn(ARRIVED, FIRST), B: seenOn(AFTER), C: seenOn(BETWEEN) }, BETWEEN, 'C'],
+      ['the owner did not move its date, the others did', { A: seenOn(FIRST), B: arrivedOn(BETWEEN, FIRST), C: arrivedOn(ARRIVED, FIRST) }, FIRST, 'A'],
+      ['one server holds a date from before the gap', { A: arrivedOn(ARRIVED, FIRST), B: arrivedOn(BETWEEN, FIRST), C: seenOn(BEFORE) }, BEFORE, 'C'],
+    ]
+
+    it.each(CASES)('ends in the same document in every order: %s', async (_name, payloads, expected, server) => {
+      const settledIn = async (order) => {
+        const docs = await titleThatLostItsVideo()
+        // Three runs: enough for every server to be heard again after the
+        // last write that changed the document.
+        for (let i = 0; i < 3; i++) await run(docs, payloads, order)
+        return docs[0]
+      }
+      const reference = await settledIn(ALL_ORDERS[0])
+      expect(dateOf(reference)).toBe(expected)
+      expect(reference.initialDiscoveryServer).toBe(server)
+      expect(reference.videoSource).toBe('A')
+
+      for (const order of ALL_ORDERS.slice(1)) {
+        expect(settled(await settledIn(order))).toEqual(settled(reference))
+      }
+    })
+  })
+})
+
 describe('a video handed to a server that has not probed its file yet', () => {
   it.each(ORDERS)('does not keep the previous file\'s facts, synced %s then %s', async (...order) => {
     const docs = []
