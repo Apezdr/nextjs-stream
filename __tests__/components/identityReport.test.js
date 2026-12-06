@@ -3,7 +3,7 @@
  * has four states the processor can put it in. Each must say what to do next.
  */
 
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 
 const mockUseSWR = jest.fn()
 jest.mock('swr', () => ({ __esModule: true, default: (...args) => mockUseSWR(...args) }))
@@ -276,6 +276,68 @@ describe('IdentityReport', () => {
     expect(screen.getByRole('link', { name: 'TVDB 999' })).toHaveAttribute('href', 'https://www.thetvdb.com/dereferrer/series/999')
     // The managers panel says how many titles lack an id.
     expect(screen.getByText(/knows 225 titles, 1 without a TMDB id/)).toBeInTheDocument()
+  })
+
+  it('tells a title TMDB lists more than once, and one whose lookup failed, apart from one TMDB does not have', () => {
+    // The processor never chooses between several TMDB entries for one id, and
+    // never reads a failed lookup as "no entry". Each row says which it is,
+    // because each asks something different: pin one of these, wait, or check
+    // the name match.
+    const data = renamedReport(null)
+    data.totals = { claimed: 3, managedUnidentified: 3 }
+    data.managedUnidentified = {
+      items: [
+        {
+          libraryRelativePath: 'tv/Twice Listed',
+          source: 'sonarr',
+          title: 'Twice Listed',
+          externalIds: { imdb: 'tt0000010' },
+          hasFile: true,
+          localPin: { tmdbId: 999, source: 'sonarr' },
+          unresolved: { reason: 'ambiguous', via: 'imdb', candidates: [999, 251234] },
+        },
+        {
+          libraryRelativePath: 'tv/Lookup Down',
+          source: 'sonarr',
+          title: 'Lookup Down',
+          externalIds: { tvdb: 4242 },
+          hasFile: true,
+          localPin: { tmdbId: 5150, source: 'sonarr' },
+          unresolved: { reason: 'lookup-failed', via: 'tvdb', error: 'TMDB API request failed after 3 retries' },
+        },
+        {
+          libraryRelativePath: 'tv/Not On TMDB',
+          source: 'sonarr',
+          title: 'Not On TMDB',
+          externalIds: { tvdb: 7 },
+          hasFile: true,
+          localPin: null,
+          unresolved: null,
+        },
+      ],
+      total: 3,
+      truncated: 0,
+    }
+    swrStates({ report: { ...idle, data } })
+
+    render(<IdentityReport />)
+
+    expect(screen.getByText(/TMDB's own id lookup gave no single answer either: it found none, found several, or failed/)).toBeInTheDocument()
+
+    const twice = screen.getByRole('link', { name: 'Twice Listed' }).closest('tr')
+    expect(within(twice).getByText(/TMDB has 2 entries for this title's IMDb id/)).toBeInTheDocument()
+    expect(within(twice).getByText(/The media server will not choose between them\. Pin the right one by hand\./)).toBeInTheDocument()
+    expect(within(twice).getByRole('link', { name: '251234' })).toHaveAttribute('href', 'https://www.themoviedb.org/tv/251234')
+    // 999 is both the pin the library is using and one of the two candidates.
+    expect(within(twice).getAllByRole('link', { name: '999' })).toHaveLength(2)
+    expect(within(twice).queryByText(/Neither Sonarr nor TMDB/)).toBeNull()
+
+    const down = screen.getByRole('link', { name: 'Lookup Down' }).closest('tr')
+    expect(within(down).getByText(/TMDB's lookup by TVDB id failed on the last check, so this title's id is not known right now\. Nothing was changed/)).toBeInTheDocument()
+    expect(within(down).queryByText(/Neither Sonarr nor TMDB/)).toBeNull()
+
+    const none = screen.getByRole('link', { name: 'Not On TMDB' }).closest('tr')
+    expect(within(none).getByText(/Neither Sonarr nor TMDB has a TMDB entry for it/)).toBeInTheDocument()
   })
 
   it('falls back to a spelling match when the catalog has no id for the folder', () => {

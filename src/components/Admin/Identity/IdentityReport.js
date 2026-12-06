@@ -390,13 +390,50 @@ function ExternalIdLinks({ externalIds, mediaType }) {
   return parts.reduce((acc, el, i) => (i === 0 ? [el] : [...acc, ' · ', el]), [])
 }
 
+const EXTERNAL_ID_NAMES = { imdb: 'IMDb', tvdb: 'TVDB' }
+
+/**
+ * Why a managed title has no confirmed TMDB id. The row's `unresolved` tells
+ * three cases apart, and each asks something different of the operator: TMDB
+ * has no entry for the title's ids (null), TMDB has several entries for one id
+ * and the processor will not choose (the candidates are listed, to pin one by
+ * hand), or the lookup failed and the id is not known right now (nothing to
+ * do: the processor asks again on its next check).
+ */
+function UnidentifiedMeaning({ row, manager, mediaType }) {
+  const unresolved = row.unresolved
+  const idName = EXTERNAL_ID_NAMES[unresolved?.via] ?? 'external'
+  if (unresolved?.reason === 'ambiguous') {
+    const candidates = Array.isArray(unresolved.candidates) ? unresolved.candidates : []
+    return (
+      <>
+        TMDB has {candidates.length} entries for this title&apos;s {idName} id:{' '}
+        {candidates.map((id, i) => (
+          <span key={id}>
+            {i > 0 ? ', ' : ''}
+            <TmdbLink mediaType={mediaType} id={id} />
+          </span>
+        ))}
+        . The media server will not choose between them. Pin the right one by hand.
+      </>
+    )
+  }
+  if (unresolved?.reason === 'lookup-failed') {
+    return `TMDB's lookup by ${idName} id failed on the last check, so this title's id is not known right now. Nothing was changed, and the lookup runs again on the next check.`
+  }
+  return row.localPin?.tmdbId
+    ? `Neither ${manager} nor TMDB can confirm this match. Check it, then pin it by hand if it is right.`
+    : `Neither ${manager} nor TMDB has a TMDB entry for it. The title will be matched by name on the next scan.`
+}
+
 /**
  * Titles a manager tracks but cannot name on TMDB: Sonarr's source is TheTVDB
  * and its TVDB-to-TMDB mapping is sometimes missing for a new show. The
- * processor tries TMDB's own external-id lookup first; what is still
- * unresolved lands here. These folders are NOT unmanaged, and the local pin,
- * if any, came from the name search, so it carries the same risk as an
- * unmanaged folder's with a different explanation.
+ * processor tries TMDB's own external-id lookup first; what that lookup does
+ * not settle lands here (no entry, several entries, or a failed lookup: see
+ * UnidentifiedMeaning). These folders are NOT unmanaged, and the local pin,
+ * if any, cannot be checked against the manager, so it carries the same risk
+ * as an unmanaged folder's with a different explanation.
  */
 function ManagedUnidentifiedSection({ list, managers }) {
   const items = list?.items || []
@@ -429,9 +466,7 @@ function ManagedUnidentifiedSection({ list, managers }) {
           )}
         </td>
         <td className={`${cellClass} text-orange-700`}>
-          {pin?.tmdbId
-            ? `Neither ${manager} nor TMDB can confirm this match. Check it, then pin it by hand if it is right.`
-            : `Neither ${manager} nor TMDB has a TMDB entry for it. The title will be matched by name on the next scan.`}
+          <UnidentifiedMeaning row={u} manager={manager} mediaType={mediaType} />
         </td>
       </tr>
     )
@@ -439,7 +474,7 @@ function ManagedUnidentifiedSection({ list, managers }) {
   return (
     <Section
       title="Managed, but no TMDB id"
-      subtitle={`${managers} track these titles but have no TMDB entry for them, and TMDB's own id lookup found none either. The library's match cannot be checked against the manager, so it is worth a look.`}
+      subtitle={`${managers} track these titles but have no TMDB entry for them, and TMDB's own id lookup gave no single answer either: it found none, found several, or failed. The library's match cannot be checked against the manager, so it is worth a look.`}
       icon={<QuestionMarkCircleIcon className="h-6 w-6" />}
       list={{ ...list, __tone: 'warning' }}
     >
