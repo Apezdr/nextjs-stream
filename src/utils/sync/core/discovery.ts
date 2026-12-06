@@ -13,15 +13,41 @@
  *
  *  1. SEEDED ONCE. A new document is dated `now`. An existing document that
  *     predates the field is healed from its `createdAt`.
- *  2. NEVER LATER. Nothing may move the date forward. A replaced file, a
- *     re-synced title, an admin edit — none of them are an arrival.
- *  3. EARLIER WINS. The only permitted rewrite is a backend-published
- *     `mediaIdentity.firstSeen` that PREDATES what we hold. That date lives in
- *     the identity sidecar on the media volume, so it survives the one thing
- *     this database cannot: a document being deleted and re-created (the
- *     orphan add/delete cycle, a rebuild). Earlier-wins, not replace, because
- *     sidecars written at the identity rollout carry the rollout date for
- *     titles that were already here.
+ *  2. NEVER LATER. A replaced file, a re-synced title, an admin edit — none of
+ *     them are an arrival, and none of them move the date forward. Rule 4 is
+ *     the one exception.
+ *  3. EARLIER WINS. A backend-published `mediaIdentity.firstSeen` that
+ *     PREDATES what we hold replaces it. That date lives in the identity
+ *     sidecar on the media volume, so it survives the one thing this database
+ *     cannot: a document being deleted and re-created (the orphan add/delete
+ *     cycle, a rebuild). Earlier-wins, not replace, because sidecars written
+ *     at the identity rollout carry the rollout date for titles that were
+ *     already here.
+ *  4. AN ARRIVAL IS LATER (movies; `arrivalDate`). A title whose document
+ *     holds NO video has not arrived yet, whatever date its folder carries: a
+ *     folder kept as a placeholder, or one whose only file was deleted the day
+ *     it came. The pass that gives such a title its video takes that server's
+ *     `firstSeen`, later than the date held, on two conditions that are both
+ *     required:
+ *
+ *      - the backend says it MOVED its date: the payload carries
+ *        `mediaIdentity.replacedFirstSeen`, the date its `firstSeen` replaced
+ *        when the video arrived. The backend does that only for a video that
+ *        arrives after its grace period and is not the file that went. A
+ *        later `firstSeen` alone proves nothing: for every title that was here
+ *        before the sidecars were written, the backend's unmoved date (the
+ *        rollout's) is already later than ours, and an upgrade caught with the
+ *        folder empty would re-date each of them. Nor does a backend that lost
+ *        its sidecars carry it;
+ *      - the document holds no video before this pass. A title that has one
+ *        was never away, whatever a single server's folder went through.
+ *
+ *     Episodes have no rule 4. An episode without a video is not published
+ *     and post-sync cleanup removes its document, so one that comes back is a
+ *     new document, seeded now and then dated by rule 3 with the backend's
+ *     (moved) date. When cleanup did not remove it during the gap (a server
+ *     was not answering, or the cleanup's own guards held it back), the
+ *     surviving document keeps its date: nothing moves without the evidence.
  */
 
 // `initialDiscoveryServer` values that are not server ids: 'backfill' and 'manual'.
@@ -123,6 +149,72 @@ export function claimDiscovery(
     return 'server'
   }
   return null
+}
+
+/**
+ * Read the date the backend's `firstSeen` replaced out of a payload's
+ * `mediaIdentity`: the backend's own statement that it moved its date because
+ * a video arrived. Null when the payload does not carry one, which is every
+ * title whose date the backend never moved.
+ */
+export function resolveReplacedFirstSeen(mediaIdentity: unknown): Date | null {
+  const raw = (mediaIdentity as { replacedFirstSeen?: unknown } | null | undefined)?.replacedFirstSeen
+  return typeof raw === 'string' ? toValidDate(raw) : null
+}
+
+/**
+ * Rule 4 as a pure decision: the date a movie ARRIVES with when its
+ * `firstSeen`, later than the date held, is the title arriving; null when it
+ * is not, and rules 2 and 3 apply (`claimDiscovery`).
+ *
+ * It is an arrival only when the backend says it moved its date (`replaced`,
+ * earlier than `incoming`), and only in the pass that gives a title with no
+ * video its video: the stored document holds none, and this pass writes one.
+ * The date is decided once, in that same write. Any other server that has the
+ * video is heard again after it (a pass that changes the document drops the
+ * other servers' gates, core/syncGate), and rule 3 weighs its date against
+ * the result, so the title ends on the earliest date a server with the video
+ * holds whichever server was synced first.
+ *
+ * The backend publishes `replaced` only until its folder is next found
+ * without a video, so with one server the statement describes the gap this
+ * pass ends, never an older one. With several it describes that SERVER's last
+ * gap, which is not always the document's: a server whose arrival was not
+ * taken because another server held the video at the time still says so, and
+ * if the document later loses its video in a run that server does not answer,
+ * its next pass moves the date to that older arrival. The date it moves to is
+ * still a real arrival of a server that has the video.
+ *
+ * The date is `incoming`, or `now` when a backend whose clock runs ahead dated
+ * the arrival after this pass: a title cannot have arrived later than the pass
+ * that writes its video. (Rule 3 can never store a future date; without this
+ * rule 4 could.)
+ */
+export function arrivalDate({
+  current,
+  incoming,
+  replaced,
+  titleHasVideo,
+  bringsVideo,
+  now = new Date(),
+}: {
+  /** The date the document holds. */
+  current: unknown
+  /** This server's first-seen date (`resolveFirstSeen`). */
+  incoming: Date | null
+  /** The date the backend says `incoming` replaced (`resolveReplacedFirstSeen`). */
+  replaced: Date | null
+  /** Whether the stored document holds a video, before this pass writes anything. */
+  titleHasVideo: boolean
+  /** Whether this pass leaves the document with a video it writes. */
+  bringsVideo: boolean
+  now?: Date
+}): Date | null {
+  if (!incoming || !replaced || titleHasVideo || !bringsVideo) return null
+  if (replaced.getTime() >= incoming.getTime()) return null
+  const held = toValidDate(current)
+  const arrived = incoming.getTime() > now.getTime() ? now : incoming
+  return held && arrived.getTime() > held.getTime() ? arrived : null
 }
 
 /**

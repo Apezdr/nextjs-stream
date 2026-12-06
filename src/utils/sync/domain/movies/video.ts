@@ -18,7 +18,9 @@ import {
   type RunConfig,
   resolveMediaId,
   resolveFirstSeen,
+  resolveReplacedFirstSeen,
   claimDiscovery,
+  arrivalDate,
   resolveDeliveryFacts,
   resolveEffectiveVideoUrl,
   MediaQuality,
@@ -416,28 +418,52 @@ function decideVideo(
     applyIdentityAndDeliveryUpdates(updates, currentMovie, fileServerMovieData, originalTitle, run)
   }
 
-  // Step 3c: Library-add date (earlier-wins, never later; core/discovery.ts).
-  // The backend's first-seen date lives in the identity sidecar on the media
-  // volume, so it survives this document being deleted and re-created. It is
-  // adopted ONLY when it predates what we hold: a sidecar written at the
-  // identity rollout carries the rollout date for a title that was already
-  // here, and that must not re-date the title.
+  // Step 3c: Library-add date (core/discovery.ts: earlier wins, and later
+  // only for an arrival). The backend's first-seen date lives in the identity
+  // sidecar on the media volume, so it survives this document being deleted
+  // and re-created. It is adopted when it predates what we hold: a sidecar
+  // written at the identity rollout carries the rollout date for a title that
+  // was already here, and that must not re-date the title.
   //
   // Every server that has the title's video is heard, not just the video's
   // owner: the earliest date any of them holds is when the title entered the
   // library. Heard from the owner alone, the stored date depended on which
   // server happened to be down when the title was first synced.
+  //
+  // A LATER date is an arrival (arrivalDate): only when the backend says it
+  // moved its own date, and only in the pass that gives a title with no video
+  // its video. A folder whose only file was deleted the day it came kept that
+  // day's date when the real file landed six weeks later, and sat about
+  // seventy places down Recently Added. The pass "gives it its video" when
+  // this server owns it and the write leaves it in the document; an admin
+  // lock that keeps videoURL empty means no video landed.
   if (fileServerMovieData && (videoUrl != null || videoGone)) {
-    const firstSeen = resolveFirstSeen((fileServerMovieData as any).mediaIdentity)
-    const claim = claimDiscovery(
-      currentMovie.initialDiscoveryDate,
-      currentMovie.initialDiscoveryServer,
-      firstSeen,
-      run.serverConfig.id,
-      (heldServerId) => serverOutranks(run.serverConfig, heldServerId)
-    )
-    if (claim === 'date') updates.initialDiscoveryDate = firstSeen
-    if (claim) updates.initialDiscoveryServer = run.serverConfig.id
+    const mediaIdentity = (fileServerMovieData as any).mediaIdentity
+    const firstSeen = resolveFirstSeen(mediaIdentity)
+    const arrived = arrivalDate({
+      current: currentMovie.initialDiscoveryDate,
+      incoming: firstSeen,
+      replaced: resolveReplacedFirstSeen(mediaIdentity),
+      titleHasVideo: Boolean(currentMovie.videoURL),
+      bringsVideo: ownsVideo && Boolean(effectiveVideoUrl),
+    })
+    if (arrived) {
+      updates.initialDiscoveryDate = arrived
+      updates.initialDiscoveryServer = run.serverConfig.id
+      syncLogger.debug(
+        `✅ "${originalTitle}" arrived: library-add date ${String(currentMovie.initialDiscoveryDate)} → ${String(arrived)}`
+      )
+    } else {
+      const claim = claimDiscovery(
+        currentMovie.initialDiscoveryDate,
+        currentMovie.initialDiscoveryServer,
+        firstSeen,
+        run.serverConfig.id,
+        (heldServerId) => serverOutranks(run.serverConfig, heldServerId)
+      )
+      if (claim === 'date') updates.initialDiscoveryDate = firstSeen
+      if (claim) updates.initialDiscoveryServer = run.serverConfig.id
+    }
   }
 
   // Step 4: Captions. One language belongs to the highest-priority server

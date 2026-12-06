@@ -97,7 +97,8 @@ export const arrangeMediaByLatestModification = (moviesWithUrl, tvShowsWithUrl) 
  * ranks on and what the card's "Added" date shows.
  *
  * `initialDiscoveryDate` is seeded once by the sync and never moved by anything
- * that later happens to the file (src/utils/sync/core/discovery.ts). File mtime
+ * that later happens to the file; only a movie that had no video and arrives
+ * again is re-dated (src/utils/sync/core/discovery.ts). File mtime
  * (`mediaLastModified`) is only the fallback for a record that predates the
  * field: a quality upgrade bumps it and a preserved download mtime buries it,
  * which is exactly the misranking this replaced.
