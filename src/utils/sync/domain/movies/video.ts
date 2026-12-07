@@ -21,6 +21,8 @@ import {
   resolveReplacedFirstSeen,
   claimDiscovery,
   arrivalDate,
+  arrivalOf,
+  videoAbsence,
   resolveDeliveryFacts,
   resolveEffectiveVideoUrl,
   MediaQuality,
@@ -437,16 +439,28 @@ function decideVideo(
   // seventy places down Recently Added. The pass "gives it its video" when
   // this server owns it and the write leaves it in the document; an admin
   // lock that keeps videoURL empty means no video landed.
+  //
+  // The arrival itself is stamped as `arrivedAt`, in the same write, for the
+  // new-content notices (run/newContent), which announce a movie again only
+  // on an arrival. `arrivalOf` asks for more than the date does: the arrival
+  // must be an hour or more later than the time the document is known to have
+  // been without a video (step 3d), which an arrival another server reported
+  // while the title still had its video is not.
+  // One reading of the clock for the whole of this step's dating.
+  const now = new Date()
+  const titleHasVideo = Boolean(currentMovie.videoURL)
   if (fileServerMovieData && (videoUrl != null || videoGone)) {
     const mediaIdentity = (fileServerMovieData as any).mediaIdentity
-    const firstSeen = resolveFirstSeen(mediaIdentity)
-    const arrived = arrivalDate({
-      current: currentMovie.initialDiscoveryDate,
+    const firstSeen = resolveFirstSeen(mediaIdentity, now)
+    const statement = {
       incoming: firstSeen,
       replaced: resolveReplacedFirstSeen(mediaIdentity),
-      titleHasVideo: Boolean(currentMovie.videoURL),
+      titleHasVideo,
       bringsVideo: ownsVideo && Boolean(effectiveVideoUrl),
-    })
+    }
+    const arrival = arrivalOf({ ...statement, withoutVideoSince: (currentMovie as any).withoutVideoSince, now })
+    if (arrival) updates.arrivedAt = arrival
+    const arrived = arrivalDate({ ...statement, current: currentMovie.initialDiscoveryDate, now })
     if (arrived) {
       updates.initialDiscoveryDate = arrived
       updates.initialDiscoveryServer = run.serverConfig.id
@@ -465,6 +479,20 @@ function decideVideo(
       if (claim) updates.initialDiscoveryServer = run.serverConfig.id
     }
   }
+
+  // Step 3d: Since when the document has held no video (core/discovery.ts,
+  // videoAbsence). Stamped by the pass that leaves it without one, whichever
+  // server's it is and whether or not that server has the folder's payload,
+  // and removed by the pass that leaves it with one. Read by step 3c on the
+  // pass that brings the video back.
+  const absence = videoAbsence({
+    titleHasVideo,
+    withoutVideoSince: (currentMovie as any).withoutVideoSince,
+    leavesVideo: Boolean(effectiveVideoUrl),
+    now,
+  })
+  if (absence === 'remove') unset.push('withoutVideoSince')
+  else if (absence) updates.withoutVideoSince = absence
 
   // Step 4: Captions. One language belongs to the highest-priority server
   // that lists it; this pass edits the stored map entry by entry (see

@@ -100,7 +100,7 @@ const { collectFieldAvailability } = require('@src/utils/sync/run/availability')
 
 // The document's own date fields come back from MongoDB as Dates. A caption's
 // lastModified is a string the file server sent and stays one.
-const DATE_FIELDS = ['createdAt', 'updatedAt', 'lastSynced', 'initialDiscoveryDate', 'mediaLastModified']
+const DATE_FIELDS = ['createdAt', 'updatedAt', 'lastSynced', 'initialDiscoveryDate', 'mediaLastModified', 'arrivedAt', 'withoutVideoSince']
 function reviveDates(doc) {
   for (const field of DATE_FIELDS) {
     if (typeof doc[field] === 'string') doc[field] = new Date(doc[field])
@@ -270,6 +270,9 @@ const VOLATILE = ['lastSynced', 'updatedAt', 'createdAt', 'syncHash', 'syncGates
 function settled(doc) {
   const copy = JSON.parse(JSON.stringify(doc))
   for (const key of VOLATILE) delete copy[key]
+  // Since when the document has held no video is the clock of the pass that
+  // found it so. Whether it says so must not differ; when, does.
+  if (copy.withoutVideoSince != null) copy.withoutVideoSince = '(dated)'
   return copy
 }
 
@@ -1550,6 +1553,303 @@ describe('the library-add date of a title that had no video', () => {
       await pass(docs, 'B', payloads)
       expect(dateOf(docs[0])).toBe(BETWEEN)
       expect(docs[0].initialDiscoveryServer).toBe('B')
+    })
+  })
+
+  describe('the arrival the document keeps (arrivedAt), which the new-content notices read', () => {
+    const BETWEEN = '2024-11-10T00:00:00.000Z'
+    const BEFORE = '2024-09-01T00:00:00.000Z'
+    const AFTER = '2024-11-20T00:00:00.000Z'
+    // When a pass found the document without its video, by this server's
+    // clock: after the file came (FIRST) and before any of the arrivals
+    const GONE = '2024-10-06T00:00:00.000Z'
+    const stampOf = (field) => (doc) => (doc[field] == null ? doc[field] : new Date(doc[field]).toISOString())
+    const arrivalOf = stampOf('arrivedAt')
+    const goneSince = stampOf('withoutVideoSince')
+    /** The gap the document is in started on `date`: the pass that found it without a video ran then. */
+    const goneOn = (docs, date = GONE) => {
+      expect(docs[0].videoURL ?? null).toBeNull()
+      docs[0].withoutVideoSince = date
+      return docs
+    }
+    /** A folder that got a file and lost it, found without it on GONE. */
+    const titleWithoutVideoSince = async (date = GONE) => goneOn(await titleThatLostItsVideo(), date)
+
+    describe('since when the document has held no video (withoutVideoSince)', () => {
+      const between = async (act) => {
+        const before = Date.now()
+        const result = await act()
+        return { result, before, after: Date.now() }
+      }
+      const within = (doc, { before, after }) => {
+        const at = new Date(doc.withoutVideoSince).getTime()
+        expect(at).toBeGreaterThanOrEqual(before)
+        expect(at).toBeLessThanOrEqual(after)
+      }
+
+      it('is the pass that clears the video, and no later pass moves it', async () => {
+        const docs = []
+        await run(docs, { A: seenOn(FIRST) }, ['A'])
+        expect(docs[0]).not.toHaveProperty('withoutVideoSince')
+
+        const cleared = await between(() => run(docs, { A: emptySince(FIRST) }, ['A']))
+        within(docs[0], cleared)
+        const since = goneSince(docs[0])
+
+        await run(docs, { A: emptySince(FIRST) }, ['A'])
+        await run(docs, { A: emptySince(FIRST) }, ['A'], { forceSync: true })
+        expect(goneSince(docs[0])).toBe(since)
+      })
+
+      it('is the pass that creates a document with no video', async () => {
+        const docs = []
+        const created = await between(() => run(docs, { A: emptySince(FIRST) }, ['A']))
+        within(docs[0], created)
+      })
+
+      it('is removed by the pass that writes a video, arrival or not', async () => {
+        const returned = await titleWithoutVideoSince()
+        await run(returned, { A: seenOn(FIRST) }, ['A'])
+        expect(returned[0].videoURL).toEqual(expect.any(String))
+        expect(returned[0]).not.toHaveProperty('withoutVideoSince')
+
+        const arrived = await titleWithoutVideoSince()
+        await run(arrived, { A: arrivedOn(ARRIVED, FIRST) }, ['A'])
+        expect(arrived[0]).not.toHaveProperty('withoutVideoSince')
+      })
+
+      it('is given to a document that has no video and does not say since when, though its gate would skip the pass', async () => {
+        // A document from before the stamp existed: settled, gated, no stamp
+        const docs = await titleThatLostItsVideo()
+        await run(docs, { A: emptySince(FIRST) }, ['A'])
+        const gates = JSON.stringify(docs[0].syncGates)
+        expect(docs[0].syncGates.A).toEqual(expect.any(String))
+        delete docs[0].withoutVideoSince
+
+        const next = await between(() => run(docs, { A: emptySince(FIRST) }, ['A']))
+        within(docs[0], next)
+        expect(JSON.stringify(docs[0].syncGates)).toBe(gates)
+
+        // Stamped, it is skipped on its gate again: nothing writes it
+        const { lastSynced } = docs[0]
+        await run(docs, { A: emptySince(FIRST) }, ['A'])
+        expect(docs[0].lastSynced).toBe(lastSynced)
+      })
+
+      it.each(ORDERS)('is there on two servers that both hold only the folder, synced %s then %s', async (...order) => {
+        const docs = []
+        const payloads = { A: emptySince(FIRST), B: emptySince(FIRST) }
+        const first = await between(() => run(docs, payloads, order))
+        within(docs[0], first)
+        const since = goneSince(docs[0])
+        await run(docs, payloads, order)
+        expect(goneSince(docs[0])).toBe(since)
+      })
+    })
+
+    it('is stamped by the pass that takes the arrival, and by no later pass', async () => {
+      const docs = await titleWithoutVideoSince()
+      expect(docs[0]).not.toHaveProperty('arrivedAt')
+      const arrival = arrivedOn(ARRIVED, FIRST, { file: 'The Matrix 2160p.mkv' })
+      await run(docs, { A: arrival }, ['A'])
+
+      expect(arrivalOf(docs[0])).toBe(ARRIVED)
+      expect(dateOf(docs[0])).toBe(ARRIVED)
+
+      // The same payload again, a forced pass, and an upgrade while the
+      // backend still says its date moved: one arrival, stamped once.
+      await run(docs, { A: arrival }, ['A'])
+      await run(docs, { A: arrival }, ['A'], { forceSync: true })
+      await run(docs, { A: arrivedOn(ARRIVED, FIRST, { file: 'The Matrix Remux.mkv' }) }, ['A'])
+      expect(arrivalOf(docs[0])).toBe(ARRIVED)
+    })
+
+    it('is stamped for a folder that never held a video and gets its first one', async () => {
+      const docs = []
+      await run(docs, { A: emptySince(FIRST) }, ['A'])
+      goneOn(docs)
+      await run(docs, { A: arrivedOn(ARRIVED, FIRST) }, ['A'])
+
+      expect(arrivalOf(docs[0])).toBe(ARRIVED)
+    })
+
+    it('is not stamped on a document the arriving video creates: nothing is known of a gap', async () => {
+      // The document went during the gap, or the folder was renamed
+      const docs = []
+      await run(docs, { A: arrivedOn(ARRIVED, FIRST) }, ['A'])
+
+      expect(docs[0]).not.toHaveProperty('arrivedAt')
+      // The library-add date is the backend's all the same (rule 3)
+      expect(dateOf(docs[0])).toBe(ARRIVED)
+    })
+
+    it('is not stamped for a document that does not say since when it has held no video', async () => {
+      // Its video was removed by something other than a pass, or it is from
+      // before the stamp: the pass that brings the video is the first to see it.
+      const docs = await titleWithoutVideoSince()
+      delete docs[0].withoutVideoSince
+      await run(docs, { A: arrivedOn(ARRIVED, FIRST) }, ['A'])
+
+      expect(docs[0].videoURL).toEqual(expect.any(String))
+      expect(docs[0]).not.toHaveProperty('arrivedAt')
+      // The library-add date moves as it did before (rule 4)
+      expect(dateOf(docs[0])).toBe(ARRIVED)
+    })
+
+    it('is not stamped for an arrival the backend dates ahead of the pass, though the date moves to the pass', async () => {
+      const docs = await titleWithoutVideoSince()
+      const ahead = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+      const before = Date.now()
+      await run(docs, { A: arrivedOn(ahead, FIRST) }, ['A'])
+
+      expect(docs[0].videoURL).toEqual(expect.any(String))
+      expect(docs[0]).not.toHaveProperty('arrivedAt')
+      expect(new Date(docs[0].initialDiscoveryDate).getTime()).toBeGreaterThanOrEqual(before)
+      expect(new Date(docs[0].initialDiscoveryDate).getTime()).toBeLessThanOrEqual(Date.now())
+    })
+
+    it('is not stamped by anything that is not an arrival', async () => {
+      // A video that comes back with no statement from the backend (the same
+      // file, an upgrade caught with the folder empty, lost sidecars).
+      const returned = await titleWithoutVideoSince()
+      await run(returned, { A: seenOn(FIRST, { file: 'The Matrix Remux.mkv' }) }, ['A'])
+      await run(returned, { A: seenOn(ARRIVED, { file: 'The Matrix 2160p.mkv' }) }, ['A'])
+      expect(returned[0]).not.toHaveProperty('arrivedAt')
+
+      // A title that holds a video, whatever the backend says.
+      const held = []
+      await run(held, { A: seenOn(FIRST) }, ['A'])
+      await run(held, { A: arrivedOn(ARRIVED, FIRST, { file: 'The Matrix Remux.mkv' }) }, ['A'])
+      expect(held[0]).not.toHaveProperty('arrivedAt')
+
+      // An admin lock that keeps the video URL empty: no video landed.
+      const locked = await titleWithoutVideoSince()
+      locked[0].lockedFields = { videoURL: true }
+      await run(locked, { A: arrivedOn(ARRIVED, FIRST, { file: 'The Matrix 2160p.mkv' }) }, ['A'])
+      expect(locked[0]).not.toHaveProperty('arrivedAt')
+      expect(goneSince(locked[0])).toBe(GONE)
+
+      // A new title that comes with its video.
+      const fresh = []
+      await run(fresh, { A: seenOn(FIRST) }, ['A'])
+      expect(fresh[0]).not.toHaveProperty('arrivedAt')
+    })
+
+    it('takes the next arrival\'s date when the title goes and arrives again', async () => {
+      const docs = await titleWithoutVideoSince()
+      await run(docs, { A: arrivedOn(BETWEEN, FIRST, { file: 'The Matrix 2160p.mkv' }) }, ['A'])
+      expect(arrivalOf(docs[0])).toBe(BETWEEN)
+      await run(docs, { A: emptySince(BETWEEN) }, ['A'])
+      // Without a video the stamp stays: it is the last arrival, not a state.
+      expect(arrivalOf(docs[0])).toBe(BETWEEN)
+      goneOn(docs, '2024-11-12T00:00:00.000Z')
+
+      await run(docs, { A: arrivedOn(ARRIVED, BETWEEN, { file: 'The Matrix Remux.mkv' }) }, ['A'])
+      expect(arrivalOf(docs[0])).toBe(ARRIVED)
+      expect(dateOf(docs[0])).toBe(ARRIVED)
+    })
+
+    // [what the servers hold, A's payload, B's payload, the arrival kept, the date the title ends on]
+    const CASES = [
+      ['both arrived, the owner later', arrivedOn(ARRIVED, FIRST), arrivedOn(BETWEEN, FIRST), ARRIVED, BETWEEN],
+      ['both arrived, the owner first', arrivedOn(BETWEEN, FIRST), arrivedOn(ARRIVED, FIRST), BETWEEN, BETWEEN],
+      ['the other server holds a date from before the gap', arrivedOn(ARRIVED, FIRST), seenOn(BEFORE), ARRIVED, BEFORE],
+      ['only the other server arrived: the owner\'s file came back', seenOn(FIRST), arrivedOn(ARRIVED, FIRST), undefined, FIRST],
+    ]
+
+    it.each(CASES)('is the arrival the video\'s owner saw, in either order, whatever date the title ends on: %s', async (_name, onA, onB, arrival, date) => {
+      const payloads = { A: onA, B: onB }
+      const settledIn = async (order) => {
+        const docs = await titleWithoutVideoSince()
+        await run(docs, payloads, order)
+        await run(docs, payloads, order)
+        return docs[0]
+      }
+      const [ab, ba] = [await settledIn(['A', 'B']), await settledIn(['B', 'A'])]
+
+      expect(arrivalOf(ab)).toBe(arrival)
+      expect(dateOf(ab)).toBe(date)
+      expect(ab).not.toHaveProperty('withoutVideoSince')
+      expect(settled(ba)).toEqual(settled(ab))
+    })
+
+    it.each(ORDERS)('does not depend on the date the document holds: a title dated after the arrival, synced %s then %s', async (...order) => {
+      // The document holds a date later than the arrival (an admin's edit), and
+      // another server holds an earlier one. Whether the arrival is later than
+      // the date held then depends on which server was heard first; whether
+      // the title arrived does not.
+      const docs = await titleWithoutVideoSince()
+      Object.assign(docs[0], { initialDiscoveryDate: new Date(AFTER), initialDiscoveryServer: 'manual' })
+      const payloads = { A: arrivedOn(ARRIVED, FIRST), B: seenOn(BEFORE) }
+      await run(docs, payloads, order)
+      await run(docs, payloads, order)
+
+      expect(arrivalOf(docs[0])).toBe(ARRIVED)
+      expect(dateOf(docs[0])).toBe(BEFORE)
+    })
+
+    describe('a server whose file arrived while another server still supplied the video', () => {
+      // A outranks B. Both hold the title. B's folder is then empty for a
+      // while and gets another file: B says it arrived, and keeps saying so
+      // for as long as that file is there. The title had A's video all along.
+      const onB = arrivedOn(ARRIVED, FIRST, { file: 'The Matrix 2160p.mkv' })
+      async function titleWithAnArrivalNobodyTook() {
+        const docs = []
+        await run(docs, { A: seenOn(FIRST), B: seenOn(FIRST) }, ['A', 'B'])
+        await run(docs, { A: seenOn(FIRST), B: onB }, ['A', 'B'])
+        expect(docs[0].videoSource).toBe('A')
+        expect(docs[0]).not.toHaveProperty('arrivedAt')
+        return docs
+      }
+
+      it.each(ORDERS)('is not an arrival when the document loses its video afterwards and that server supplies it, synced %s then %s', async (...order) => {
+        const docs = await titleWithAnArrivalNobodyTook()
+        // A's file goes on a run B does not answer; the pass that clears the
+        // video dates the gap, later than the arrival B describes
+        await run(docs, { A: emptySince(FIRST) }, ['A'])
+        goneOn(docs, AFTER)
+
+        const payloads = { A: emptySince(FIRST), B: onB }
+        await run(docs, payloads, order)
+        await run(docs, payloads, order)
+
+        expect(docs[0].videoSource).toBe('B')
+        expect(docs[0].videoURL).toEqual(expect.any(String))
+        expect(docs[0]).not.toHaveProperty('arrivedAt')
+        expect(docs[0]).not.toHaveProperty('withoutVideoSince')
+      })
+
+      it('is not an arrival on a document created again for it: a renamed folder', async () => {
+        const docs = await titleWithAnArrivalNobodyTook()
+        // A's file goes while B answers, so the document never lacks a video ...
+        const payloads = { A: emptySince(FIRST), B: onB }
+        await run(docs, payloads, ['A', 'B'])
+        expect(docs[0].videoSource).toBe('B')
+        expect(docs[0]).not.toHaveProperty('arrivedAt')
+        // ... and is later deleted and created again
+        docs.length = 0
+        await run(docs, payloads, ['A', 'B'])
+
+        expect(docs[0].videoSource).toBe('B')
+        expect(docs[0]).not.toHaveProperty('arrivedAt')
+      })
+
+      it('cannot replace a later arrival the document holds', async () => {
+        // The title arrives on A after B's arrival, and is then lost again
+        const docs = await titleWithAnArrivalNobodyTook()
+        await run(docs, { A: emptySince(FIRST) }, ['A'])
+        goneOn(docs, AFTER)
+        const LATEST = '2024-12-20T00:00:00.000Z'
+        await run(docs, { A: arrivedOn(LATEST, FIRST, { file: 'The Matrix Remux.mkv' }) }, ['A'])
+        expect(arrivalOf(docs[0])).toBe(LATEST)
+        await run(docs, { A: emptySince(LATEST) }, ['A'])
+        goneOn(docs, '2024-12-25T00:00:00.000Z')
+
+        // B supplies the video, with the statement it has made since ARRIVED
+        await run(docs, { A: emptySince(LATEST), B: onB }, ['A', 'B'])
+        expect(docs[0].videoSource).toBe('B')
+        expect(arrivalOf(docs[0])).toBe(LATEST)
+      })
     })
   })
 

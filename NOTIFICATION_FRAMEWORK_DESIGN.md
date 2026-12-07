@@ -21,6 +21,8 @@ On every full run, after cleanup, the candidates are worked out from the library
 2. a list would show it (it has a video a browser can play, or a transcoder link a list accepts);
 3. neither of its keys is in the set or waiting in the queue (below).
 
+One more case announces a title that is already in the set: a movie that **arrives** (see "Titles removed and added back, and arrivals").
+
 What follows from that:
 - **Nothing written is lost.** A title missed because of a database error, a crash or a restart between its pass and the notices is found on the next full run, whether or not that run writes it.
 - **A title is announced when it becomes visible, however it does:** a movie whose folder arrives before its video (a placeholder, a scan in the middle of an import), a transcoder that starts serving it, an admin override.
@@ -48,12 +50,12 @@ Until the set has been started on a database, nothing is announced. The set is s
 
 ### Delivery and retries
 The notices for a run's new titles are queued as one entry in `Media.NewContentOutbox`, with every key of every title in it. Every full run delivers every live entry, oldest first, whether or not it wrote anything. A skipped tick delivers nothing.
-- **Delivered:** the entry is removed, and only then do its keys go into the set.
+- **Delivered:** the entry is removed, and only then do its keys go into the set, each dated the delivery (`announcedAt`). A key that was already in the set is dated again.
 - **Failed:** the entry stays queued and the next full run tries again.
 - **After 10 failed attempts** the entry is marked dead. It is logged once and never tried again. A TTL index on `deadAt` removes it 30 days later; if its titles are still not in the set, the next full run finds them again and queues a new entry.
 
 **What is guaranteed** (with one app process running the sync; two instances can each queue the same title):
-- A title is announced at most once. The one exception is a dead entry (below): when it expires, its titles are queued again.
+- A title is announced at most once, and a movie once more for each time it arrives. The one exception is a dead entry (below): when it expires, its titles are queued again.
 - A title is in at most one entry, live or dead. A full run adds at most one entry. So during a persistent failure the queue holds at most one entry per title still waiting, and dead entries leave after 30 days.
 - No user gets a notice twice from one entry. Each notification's id is derived from the entry, the notice and the user, so delivering an entry again adds only what the last attempt did not.
 
@@ -62,8 +64,35 @@ The notices for a run's new titles are queued as one entry in `Media.NewContentO
 - **A queued entry is delivered as it was queued.** A title deleted while its notice waits is still named in it.
 - **A dead entry's titles wait.** They are not announced until the entry expires (30 days) and a later full run picks them up. If one of the entry's failed attempts had reached some users, those users get the titles a second time from the new entry.
 
-### Titles removed and added back
-A title's keys stay in the set after it leaves the library. If it comes back later, it is not announced again. That includes a folder restored, a document re-created after cleanup, and a show re-created under a new id with every episode inserted again. If the owner ever wants returning titles announced, the set is the one place to change: remove a title's keys when it leaves the library.
+### Titles removed and added back, and arrivals
+A title's keys stay in the set after it leaves the library. If it comes back later, it is not announced again. That includes a folder restored, a document re-created after cleanup, and a show re-created under a new id with every episode inserted again.
+
+**A movie that arrives is announced again** (owner decision, 2026-12-06). An arrival is not a return. It is a movie that was in the library without a video and then gets one that the file server's processor says arrived: a file that landed after the processor's grace period (24 hours by default) and is not the file that went. Two kinds of movie meet that:
+- a placeholder folder that was already in the library, hidden, when the set was started, so its keys are in the set although nobody was ever told about it;
+- a movie that was announced, lost its file, and gets a different one later.
+
+How it works:
+- The sync pass that writes the arriving video stamps the arrival on the movie's document (`arrivedAt`; `src/utils/sync/core/discovery.ts`, `arrivalOf`). The stamp is the file server's own date for the arrival. It is written whether or not the movie's Recently Added date moves with it.
+- The stamp is written only when the arrival is at least an hour later than the time the movie's document is known to have been without a video. (The hour is there because the two times are read from two clocks: the arrival from the file server, the other from the sync.) The sync records that time on the document (`withoutVideoSince`) in the pass that leaves it without a video, and removes it in the pass that gives it one. A document that does not carry it gets no stamp.
+- A movie in the set is a candidate again while its `arrivedAt` is later than the latest date among its keys in the set (`announcedAt`). Delivering its notice dates those keys again, so one arrival is announced once.
+- It is found from the library on every full run, like every other candidate, so an arrival whose notice was lost to a failure is found again on the next run. (One whose queued entry died waits for that entry to expire, like any other title: see "A dead entry's titles wait" above.)
+
+What is not announced:
+- **A return.** The same file coming back (a disk that was offline, a restore) moves no date and sends nothing, however long it was gone. One exception, in a library older than the processor's rule: a title that was already without a video when that rule's one-time step first ran has no record of the file that went, so the same file copied back to it later is taken as an arrival.
+- **A video that comes back from another server.** With several file servers, a server's "arrived" describes its own folder, and it keeps saying it for as long as the file is there. If that file arrived while another server was still supplying the movie's video, and the movie later loses that video and gets this one instead, it only came back: the arrival is older than the time the document was without a video, so it is not stamped.
+- **An upgrade.** A replaced file is not an arrival when the swap is over within the processor's grace period, even when a scan catches the folder empty in between. A replacement that takes longer than the grace period is an arrival, and is announced.
+- **A date an admin edits**, or one the sync heals: only the stamp counts, and only an arrival writes it.
+- **An episode.** The sync is told of no episode arrival (an episode without a video has no document), so an episode that comes back is still not announced again.
+- **An arrival from before this shipped**, and one whose movie document is created by the pass that brings the video (a renamed folder, a document that was deleted while the folder was empty): nothing is known about how long such a document was without a video.
+- **An arrival a file server dates ahead of the sync's own clock.** A file server whose clock runs fast by more than the time between its scan and the sync loses these notices. The Recently Added date still moves.
+- **An arrival dated less than an hour after the sync recorded the movie as being without a video.** The hour is counted from the sync's own record (`withoutVideoSince`), not from the processor's. The two are normally minutes apart, and an arrival is a whole grace period later, so this costs nothing. It costs a notice when the sync's record is much later than the processor's and the file lands within the hour after it: the first run after this ships (it dates every movie that is already without a video), a sync that was down for most of the gap, and a movie whose video another server supplied until shortly before. Also a processor whose grace period is set under an hour. The Recently Added date still moves.
+- **A movie whose placeholder is on one server and whose file arrives on another** that never had the folder: the second server has no gap to report an arrival after.
+
+One known way a return is still announced: with several file servers, when one of them has a clock more than an hour fast. Its file can then be dated after the document lost its video although it landed before, and the video coming back from that server is taken for an arrival.
+
+If a key of the movie in the set has no readable date, the movie stays quiet: a missed notice is preferred to a repeated one.
+
+If the owner ever wants every returning title announced, the set is the one place to change: remove a title's keys when it leaves the library.
 
 ### Grouping and the digest
 - Movies are grouped five to a notice. One movie gets its own notice, which links to its page.

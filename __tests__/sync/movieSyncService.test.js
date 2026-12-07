@@ -48,7 +48,7 @@ const posterOnly = () => ({
   urls: { poster: `${FOLDER}/poster.jpg?hash=p1`, posterBlurhash: `${FOLDER}/poster.jpg.blurhash` },
 })
 
-/** A stored movie that already holds the poster, with no type (an old document). */
+/** A stored movie that already holds the poster, with no type (an old document). It has no video, and says since when. */
 const storedWithoutType = () => ({
   _id: 'm1',
   originalTitle: KEY,
@@ -58,6 +58,7 @@ const storedWithoutType = () => ({
   createdAt: new Date('2020-01-01T00:00:00.000Z'),
   initialDiscoveryDate: new Date('2020-01-01T00:00:00.000Z'),
   initialDiscoveryServer: 'A',
+  withoutVideoSince: new Date('2020-01-01T00:00:00.000Z'),
   metadata: {},
   posterURL: A_POSTER,
   posterSource: 'A',
@@ -110,11 +111,17 @@ describe('the stored movie', () => {
     const parts = partsFor(payload)
     const gated = { ...storedWithoutType(), type: 'movie', syncGates: { A: movieSyncGate(payload, parts.availability.fieldAvailability, KEY) } }
 
+    // A document with no video that does not say since when: one from before
+    // that stamp existed. Its gate does not skip the pass that owes it the stamp.
+    const { withoutVideoSince: _since, ...gatedUnstamped } = gated
+
     for (const [stored, forceSync, expected] of [
       [gated, false, ['skipped']],
       [storedWithoutType(), false, ['skipped', 'completed', 'skipped', 'skipped', 'skipped']],
       [gated, true, ['skipped', 'completed', 'skipped', 'skipped', 'skipped']],
-      [null, false, ['skipped', 'completed', 'skipped', 'skipped', 'skipped']],
+      [gatedUnstamped, false, ['skipped', 'completed', 'completed', 'skipped', 'skipped']],
+      // A new document: the video step dates the gap it starts with
+      [null, false, ['skipped', 'completed', 'completed', 'skipped', 'skipped']],
     ]) {
       const repository = repositoryOver(stored)
       const results = await syncOver(repository, payload, { forceSync })
@@ -277,9 +284,16 @@ describe('whether each step writes the movie (core/writePlan writesDocument)', (
     expect(writesDocument(changed.plan)).toBe(true)
     agrees(changed)
 
-    const unchanged = await outcomeOf(syncMovieVideo, { urls: {} }, {})
+    // A movie with no video that says since when: nothing to write
+    const unchanged = await outcomeOf(syncMovieVideo, { urls: {} }, { withoutVideoSince: new Date('2020-01-01T00:00:00.000Z') })
     expect(writesDocument(unchanged.plan)).toBe(false)
     agrees(unchanged)
+
+    // One that does not say: the step dates the gap (core/discovery.ts, videoAbsence)
+    const undated = await outcomeOf(syncMovieVideo, { urls: {} }, {})
+    expect(undated.plan.set.withoutVideoSince).toBeInstanceOf(Date)
+    expect(writesDocument(undated.plan)).toBe(true)
+    agrees(undated)
   })
 
   it('is never true for the blurhash retry, even when it writes a blurhash', async () => {

@@ -328,6 +328,20 @@ export interface MovieEntity extends BaseMediaEntity {
   createdAt?: Date
   initialDiscoveryDate?: Date
   initialDiscoveryServer?: string
+  // The date of the movie's last ARRIVAL, as its file server dated it
+  // (core/discovery.ts, arrivalOf): written by the pass that gives a movie
+  // with no video the video its backend says arrived, and by nothing else.
+  // Absent on a title that never arrived that way. The library-add date above
+  // cannot stand in for it: that date does not say how it came to be held
+  // (seeded, healed, an earlier date adopted, an admin's edit) and may move
+  // earlier again after an arrival. run/newContent announces a movie again
+  // on it.
+  arrivedAt?: Date
+  // Since when the document has held no video, by this server's clock
+  // (core/discovery.ts, videoAbsence). Present exactly while it holds none:
+  // stamped by the pass that leaves it without a video, removed by the pass
+  // that leaves it with one. An arrival counts only when it is later.
+  withoutVideoSince?: Date
 
   // Video and info
   videoURL?: string

@@ -90,6 +90,11 @@ const REQUIRED_FIELD_DENYLIST = new Set<string>([
   // never reported as a file-server field, so "no server reports it" is its
   // permanent state, not a signal — clearing it would re-date the title.
   'initialDiscoveryDate', 'initialDiscoveryServer',
+  // The date of a movie's last arrival and since when it has held no video
+  // (core/discovery.ts, arrivalOf and videoAbsence): the sync's own stamps,
+  // never reported by a server either. Cleared, an arrival not yet announced
+  // would never be, and the next one would not count (run/newContent).
+  'arrivedAt', 'withoutVideoSince',
 ])
 
 const DEFAULT_MAX_FIELDS_PER_ENTITY = 5
