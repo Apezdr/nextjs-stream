@@ -36,6 +36,7 @@ import {
   syncEventBus,
   planFieldCleanup,
   seedDiscovery,
+  owesVideoAbsenceStamp,
   type CleanableField,
   type FieldAvailability,
   type MoviePassParts,
@@ -133,7 +134,14 @@ export class MovieSyncService {
       // write all work from it.
       const existingMovie = await this.repository.findByOriginalTitle(originalTitle)
 
-      if (!run.forceSync && readSyncGate(existingMovie as any, run.serverConfig.id) === syncGate) {
+      // One thing the gate does not see: a document that holds no video and
+      // does not say since when (core/discovery.ts, videoAbsence). This pass
+      // owes it that stamp, so it runs; the stamp it writes ends the exception.
+      if (
+        !run.forceSync &&
+        !owesVideoAbsenceStamp(existingMovie as any) &&
+        readSyncGate(existingMovie as any, run.serverConfig.id) === syncGate
+      ) {
         syncEventBus.emitComplete(title, MediaType.Movie, run.serverConfig.id, undefined, {
           totalOperations: 0,
           successful: 0,

@@ -14,6 +14,9 @@ import {
   resolveFirstSeen,
   claimDiscovery,
   arrivalDate,
+  arrivalOf,
+  videoAbsence,
+  owesVideoAbsenceStamp,
   resolveReplacedFirstSeen,
 } from '@src/utils/sync/core/discovery'
 
@@ -275,5 +278,123 @@ describe('arrivalDate', () => {
     expect(arrivalDate({ ...arriving, now: pass })).toEqual(pass)
     // And it is still no arrival if that is not later than the date held.
     expect(arrivalDate({ ...arriving, now: new Date(HELD) })).toBeNull()
+  })
+})
+
+describe('arrivalOf', () => {
+  // The arrival the movie's document keeps as `arrivedAt`, which the
+  // new-content notices read: rule 4's two conditions, and two of its own.
+  const FIRST = new Date('2026-10-05T05:45:03.308Z')
+  const GONE = new Date('2026-10-05T05:55:00.000Z')
+  const LATER = new Date('2026-11-17T00:09:05.123Z')
+  const arriving = {
+    incoming: LATER,
+    replaced: FIRST,
+    titleHasVideo: false,
+    bringsVideo: true,
+    withoutVideoSince: GONE,
+    now: NOW_AFTER_ARRIVAL,
+  }
+
+  it('is the date the backend moved to, to the millisecond, in the pass that gives a title with no video its video', () => {
+    expect(arrivalOf(arriving)).toEqual(LATER)
+    // The stamp comes back from the database as a Date; a string is read too
+    expect(arrivalOf({ ...arriving, withoutVideoSince: GONE.toISOString() })).toEqual(LATER)
+  })
+
+  it('does not depend on the date the document holds, so another server that moved it first changes nothing', () => {
+    // arrivalDate declines a date that is not later than the one held; the
+    // arrival is one all the same.
+    const heldLater = new Date('2026-11-20T00:00:00.000Z')
+    expect(arrivalDate({ ...arriving, current: heldLater })).toBeNull()
+    expect(arrivalOf(arriving)).toEqual(LATER)
+  })
+
+  it('is no arrival without the backend\'s statement, for a title that holds a video, or in a pass that brings none', () => {
+    expect(arrivalOf({ ...arriving, replaced: null })).toBeNull()
+    expect(arrivalOf({ ...arriving, replaced: new Date(LATER) })).toBeNull()
+    expect(arrivalOf({ ...arriving, incoming: null })).toBeNull()
+    expect(arrivalOf({ ...arriving, titleHasVideo: true })).toBeNull()
+    expect(arrivalOf({ ...arriving, bringsVideo: false })).toBeNull()
+  })
+
+  it('is no arrival unless the document is known to have held no video since before it', () => {
+    // A statement another server made while the title still had its video:
+    // the document lost that video after the arrival it describes.
+    expect(arrivalOf({ ...arriving, withoutVideoSince: new Date('2026-11-18T00:00:00.000Z') })).toBeNull()
+    // The same instant is not later
+    expect(arrivalOf({ ...arriving, withoutVideoSince: new Date(LATER) })).toBeNull()
+    // The two dates are read from two clocks, so less than an hour apart is
+    // not "before": a file server running fast dates a file that landed before
+    // the gap just after it
+    const anHourBefore = LATER.getTime() - 60 * 60 * 1000
+    expect(arrivalOf({ ...arriving, withoutVideoSince: new Date(anHourBefore + 1) })).toBeNull()
+    expect(arrivalOf({ ...arriving, withoutVideoSince: new Date(anHourBefore) })).toEqual(LATER)
+    // Nothing known: a document this pass creates, one from before the stamp,
+    // one whose video something other than a pass removed
+    expect(arrivalOf({ ...arriving, withoutVideoSince: undefined })).toBeNull()
+    expect(arrivalOf({ ...arriving, withoutVideoSince: null })).toBeNull()
+    expect(arrivalOf({ ...arriving, withoutVideoSince: 'not a date' })).toBeNull()
+    // The library-add date is not held to this (arrivalDate): rule 4 as it was
+    expect(arrivalDate({ ...arriving, current: FIRST })).toEqual(LATER)
+  })
+
+  it('is no arrival when the backend dates it ahead of the pass, where arrivalDate takes the pass', () => {
+    const pass = new Date('2026-11-16T18:09:05.000Z')
+    expect(arrivalOf({ ...arriving, now: pass })).toBeNull()
+    expect(arrivalDate({ ...arriving, current: FIRST, now: pass })).toEqual(pass)
+    // Dated the pass itself, it is one
+    expect(arrivalOf({ ...arriving, now: new Date(LATER) })).toEqual(LATER)
+  })
+
+  it('is the same value every time the same statement is heard, whenever the pass runs', () => {
+    const passes = ['2026-11-17T00:09:06.000Z', '2026-11-17T04:00:00.000Z', '2027-01-01T00:00:00.000Z']
+    for (const now of passes) expect(arrivalOf({ ...arriving, now: new Date(now) })).toEqual(LATER)
+  })
+})
+
+describe('videoAbsence', () => {
+  const NOW = new Date('2026-12-06T12:00:00.000Z')
+  const SINCE = new Date('2026-11-01T00:00:00.000Z')
+
+  it('is the pass, for the pass that leaves a document without the video it held', () => {
+    expect(videoAbsence({ titleHasVideo: true, withoutVideoSince: undefined, leavesVideo: false, now: NOW })).toEqual(NOW)
+    // A stamp left beside a video something else wrote is not the start of this gap
+    expect(videoAbsence({ titleHasVideo: true, withoutVideoSince: SINCE, leavesVideo: false, now: NOW })).toEqual(NOW)
+  })
+
+  it('is the pass, for a document with no video that does not say since when', () => {
+    // A document the pass creates, one from before the stamp, one with a value that is no date
+    for (const withoutVideoSince of [undefined, null, '', 'not a date']) {
+      expect(videoAbsence({ titleHasVideo: false, withoutVideoSince, leavesVideo: false, now: NOW })).toEqual(NOW)
+    }
+  })
+
+  it('leaves a gap that is already dated as it is', () => {
+    expect(videoAbsence({ titleHasVideo: false, withoutVideoSince: SINCE, leavesVideo: false, now: NOW })).toBeNull()
+    expect(videoAbsence({ titleHasVideo: false, withoutVideoSince: SINCE.toISOString(), leavesVideo: false, now: NOW })).toBeNull()
+  })
+
+  it('removes the stamp in the pass that leaves the document with a video, and has nothing to remove without one', () => {
+    expect(videoAbsence({ titleHasVideo: false, withoutVideoSince: SINCE, leavesVideo: true, now: NOW })).toBe('remove')
+    expect(videoAbsence({ titleHasVideo: true, withoutVideoSince: 'not a date', leavesVideo: true, now: NOW })).toBe('remove')
+    expect(videoAbsence({ titleHasVideo: true, withoutVideoSince: undefined, leavesVideo: true, now: NOW })).toBeNull()
+    expect(videoAbsence({ titleHasVideo: false, withoutVideoSince: null, leavesVideo: true, now: NOW })).toBeNull()
+  })
+})
+
+describe('owesVideoAbsenceStamp', () => {
+  it('is true for a document with no video that does not say since when', () => {
+    expect(owesVideoAbsenceStamp({ videoURL: null })).toBe(true)
+    expect(owesVideoAbsenceStamp({})).toBe(true)
+    expect(owesVideoAbsenceStamp({ videoURL: '', withoutVideoSince: 'not a date' })).toBe(true)
+  })
+
+  it('is false once it says so, for a document with a video, and for no document', () => {
+    expect(owesVideoAbsenceStamp({ videoURL: null, withoutVideoSince: new Date('2026-11-01T00:00:00.000Z') })).toBe(false)
+    expect(owesVideoAbsenceStamp({ videoURL: null, withoutVideoSince: '2026-11-01T00:00:00.000Z' })).toBe(false)
+    expect(owesVideoAbsenceStamp({ videoURL: 'https://a.example/movie.mkv' })).toBe(false)
+    expect(owesVideoAbsenceStamp(null)).toBe(false)
+    expect(owesVideoAbsenceStamp(undefined)).toBe(false)
   })
 })

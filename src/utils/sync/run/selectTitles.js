@@ -22,7 +22,12 @@
  *   R7  s's list version for the kind is not the one it was last read with.
  *
  * A title none of them selects has the entries, the servers and the gates its
- * last clean pass left, so every server's pass would skip it on its gate. A
+ * last clean pass left, so every server's pass would skip it on its gate.
+ * (One pass is not skipped on a matching gate and needs no rule: the pass
+ * that owes a movie document with no video its `withoutVideoSince`,
+ * core/discovery owesVideoAbsenceStamp. A document from before the stamp gets
+ * it at the first tick of a process, which passes over every title, and
+ * whatever else removes a video also removes the gates, which is R3.) A
  * title they select that turns out unchanged is skipped by the pass on its
  * gate, exactly as in a full pass. Episode gates are not a rule: under a
  * matching show gate a full pass never visits the episodes.

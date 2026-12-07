@@ -171,7 +171,7 @@ const { dropTitleHashesOnce } = require('@src/utils/sync/run/dropTitleHashes')
 
 // MongoDB stores a field set to `undefined` as `null`.
 const stored = (value) => JSON.parse(JSON.stringify(value, (_key, v) => (v === undefined ? null : v)))
-const DATE_FIELDS = ['createdAt', 'updatedAt', 'lastSynced', 'initialDiscoveryDate', 'mediaLastModified', 'airDate', 'firstAirDate', 'lastAirDate', 'startedAt', 'recordedAt']
+const DATE_FIELDS = ['createdAt', 'updatedAt', 'lastSynced', 'initialDiscoveryDate', 'mediaLastModified', 'airDate', 'firstAirDate', 'lastAirDate', 'startedAt', 'recordedAt', 'arrivedAt', 'withoutVideoSince', 'announcedAt']
 const clone = (doc) => {
   const copy = JSON.parse(JSON.stringify(doc))
   for (const field of DATE_FIELDS) {
@@ -979,6 +979,376 @@ describe('the new-content notices', () => {
 
       expect(completed()).toMatchObject({ candidates: 0, alreadyAnnounced: 1 })
       expect(announced()).toEqual([])
+    })
+  })
+
+  describe('a movie the set holds that arrives', () => {
+    // In order: the movie was announced, its file went, another one arrived
+    const LONG_AGO = '2024-06-01T00:00:00.000Z'
+    const GONE = '2024-06-10T00:00:00.000Z'
+    const ARRIVED = '2024-11-15T00:00:00.000Z'
+    const movieDoc = () => docs('FlatMovies')[0]
+    const arrivedAt = () => (movieDoc().arrivedAt == null ? movieDoc().arrivedAt : new Date(movieDoc().arrivedAt).toISOString())
+    const setEntry = (key) => docs('AnnouncedTitles').find((d) => d._id === key)
+    /** The set as it stood on `date`: every key in it was put there then. */
+    const setDatedOn = (date) => {
+      for (const doc of docs('AnnouncedTitles')) doc.announcedAt = date
+    }
+    /** The movie's document has held no video since `date`: the pass that found it so ran then. */
+    const goneOn = (date = GONE) => {
+      expect(movieDoc().videoURL ?? null).toBeNull()
+      expect(movieDoc().withoutVideoSince).toEqual(expect.any(String))
+      movieDoc().withoutVideoSince = date
+    }
+    /** The folder with no video in it: metadata and poster only. */
+    const withoutVideo = () => {
+      const movie = moviePayload()
+      delete movie.urls.mp4
+      return { ...movie, fileNames: ['metadata.json'], length: {}, dimensions: {} }
+    }
+    /** A video the file server says ARRIVED: it moved its first-seen date for it. */
+    const arrived = (movie = playableMovie(), firstSeen = ARRIVED) => ({
+      ...movie,
+      mediaIdentity: { ...movie.mediaIdentity, firstSeen, replacedFirstSeen: '2024-01-01T00:00:00.000Z' },
+    })
+    const library = (movie, options) => started(oneServer({ movies: { [MOVIE]: movie }, tv: {} }), options)
+
+    /** A movie that was announced long ago and whose file then went. */
+    async function announcedThenWithoutVideo() {
+      await library(playableMovie())
+      expect(announced()).toEqual([{ job: 'notifications', movies: [MOVIE], episodes: [] }])
+      setDatedOn(LONG_AGO)
+      nextRun()
+      await library(withoutVideo())
+      goneOn()
+      expect(announced()).toEqual([])
+      nextRun()
+    }
+
+    it('is announced again, once, and its keys are dated the delivery', async () => {
+      await announcedThenWithoutVideo()
+
+      await library(arrived())
+
+      expect(arrivedAt()).toBe(ARRIVED)
+      expect(movieDoc()).not.toHaveProperty('withoutVideoSince')
+      expect(announced()).toEqual([{ job: 'notifications', movies: [MOVIE], episodes: [] }])
+      expect(completed()).toMatchObject({ candidates: 1, arrivals: 1, alreadyAnnounced: 0, aliasesAdded: 0 })
+      expect(announcedSet()).toEqual(['media:mid:movie', movieKey(MOVIE)])
+      for (const key of [movieKey(MOVIE), 'media:mid:movie']) {
+        expect(setEntry(key)).toMatchObject({ by: 'notice' })
+        expect(new Date(setEntry(key).announcedAt).getTime()).toBeGreaterThan(new Date(ARRIVED).getTime())
+      }
+      nextRun()
+
+      // Nothing on the runs after it, forced or not
+      await library(arrived())
+      await library(arrived(), { forceSync: true })
+      expect(announced()).toEqual([])
+      expect(completed()).toMatchObject({ candidates: 0, arrivals: 0, alreadyAnnounced: 1 })
+    })
+
+    it('is announced when the set took it in as a folder with no video (the baseline)', async () => {
+      // The run that starts the set finds a placeholder: hidden, and in the set
+      await runSync(oneServer({ movies: { [MOVIE]: withoutVideo() }, tv: {} }))
+      expect(announcedSet()).toEqual(['media:mid:movie', movieKey(MOVIE)])
+      expect(setEntry(movieKey(MOVIE))).toMatchObject({ by: 'baseline' })
+      setDatedOn(LONG_AGO)
+      goneOn()
+      nextRun()
+
+      await runSync(oneServer({ movies: { [MOVIE]: arrived() }, tv: {} }))
+
+      expect(announced()).toEqual([{ job: 'notifications', movies: [MOVIE], episodes: [] }])
+      expect(completed()).toMatchObject({ candidates: 1, arrivals: 1 })
+      expect(setEntry(movieKey(MOVIE))).toMatchObject({ by: 'notice' })
+    })
+
+    it('is announced for a placeholder from before its document said since when it has held no video', async () => {
+      // As a library stands when this ships: the placeholder is settled, gated
+      // and in the set, and its document carries no withoutVideoSince
+      await runSync(oneServer({ movies: { [MOVIE]: withoutVideo() }, tv: {} }))
+      setDatedOn(LONG_AGO)
+      delete movieDoc().withoutVideoSince
+      nextRun()
+
+      // The next run, which nothing forces, dates the gap though the gate is closed
+      const before = Date.now()
+      await runSync(oneServer({ movies: { [MOVIE]: withoutVideo() }, tv: {} }))
+      expect(new Date(movieDoc().withoutVideoSince).getTime()).toBeGreaterThanOrEqual(before)
+      expect(announced()).toEqual([])
+      nextRun()
+
+      // That run was two days ago, and the file server dates the video a day after it
+      goneOn(new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString())
+      const landed = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+      await runSync(oneServer({ movies: { [MOVIE]: arrived(playableMovie(), landed) }, tv: {} }))
+
+      expect(arrivedAt()).toBe(landed)
+      expect(announced()).toEqual([{ job: 'notifications', movies: [MOVIE], episodes: [] }])
+      expect(completed()).toMatchObject({ candidates: 1, arrivals: 1 })
+    })
+
+    it('is not announced when its video only came back: the file server did not call it an arrival', async () => {
+      await announcedThenWithoutVideo()
+
+      // Another file, a later first-seen date, and no statement that the date moved
+      const back = playableMovie()
+      await library({ ...back, mediaIdentity: { ...back.mediaIdentity, firstSeen: ARRIVED } })
+
+      expect(movieDoc().videoURL).toEqual(expect.any(String))
+      expect(movieDoc()).not.toHaveProperty('arrivedAt')
+      expect(announced()).toEqual([])
+      expect(completed()).toMatchObject({ candidates: 0, arrivals: 0, alreadyAnnounced: 1 })
+      // The set is as it was
+      expect(setEntry(movieKey(MOVIE))).toMatchObject({ announcedAt: LONG_AGO })
+    })
+
+    it('is not announced for an arrival from before it was last announced, or for a date an admin moved', async () => {
+      await announcedThenWithoutVideo()
+      // Its keys were dated after the arrival the file server reports
+      setDatedOn('2025-01-01T00:00:00.000Z')
+
+      await library(arrived())
+      expect(arrivedAt()).toBe(ARRIVED)
+      expect(announced()).toEqual([])
+      expect(completed()).toMatchObject({ candidates: 0, arrivals: 0, alreadyAnnounced: 1 })
+      nextRun()
+
+      // A Recently Added date moved by hand is not an arrival
+      movieDoc().initialDiscoveryDate = new Date().toISOString()
+      await library(arrived(), { forceSync: true })
+      expect(announced()).toEqual([])
+    })
+
+    it('is not announced for an arrival the file server dates ahead of the run: its clock runs fast', async () => {
+      await announcedThenWithoutVideo()
+
+      await library(arrived(playableMovie(), new Date(Date.now() + 90 * 1000).toISOString()))
+
+      expect(movieDoc().videoURL).toEqual(expect.any(String))
+      expect(movieDoc()).not.toHaveProperty('arrivedAt')
+      expect(announced()).toEqual([])
+      expect(completed()).toMatchObject({ candidates: 0, arrivals: 0, alreadyAnnounced: 1 })
+    })
+
+    it('is announced once when its document is deleted and created again while the file server still reports the arrival', async () => {
+      await announcedThenWithoutVideo()
+      await library(arrived())
+      expect(announced()).toHaveLength(1)
+      nextRun()
+
+      // Cleanup on a run the folder was missing from, a renamed folder: the
+      // document goes, and the next pass creates it with the video
+      docs('FlatMovies').length = 0
+      await library(arrived())
+
+      expect(movieDoc().videoURL).toEqual(expect.any(String))
+      expect(movieDoc()).not.toHaveProperty('arrivedAt')
+      expect(announced()).toEqual([])
+      expect(completed()).toMatchObject({ candidates: 0, arrivals: 0, alreadyAnnounced: 1 })
+    })
+
+    it('waits, while a list does not show it, for the run that does', async () => {
+      await announcedThenWithoutVideo()
+
+      // The video arrives as a .mkv with no transcoder: hidden
+      await library(arrived(moviePayload()))
+      expect(arrivedAt()).toBe(ARRIVED)
+      expect(announced()).toEqual([])
+      expect(completed()).toMatchObject({ candidates: 0, arrivals: 0 })
+      nextRun()
+
+      // The transcoder starts serving it
+      await library(arrived())
+      expect(arrivedAt()).toBe(ARRIVED)
+      expect(announced()).toEqual([{ job: 'notifications', movies: [MOVIE], episodes: [] }])
+      expect(completed()).toMatchObject({ candidates: 1, arrivals: 1 })
+    })
+
+    it('keeps a failed delivery queued, leaves the set as it was meanwhile, and sends it once', async () => {
+      await announcedThenWithoutVideo()
+      mockDeliveryFailures.push(new Error('connection reset'))
+
+      await library(arrived())
+
+      expect(announced()).toEqual([])
+      expect(outbox()).toEqual([
+        expect.objectContaining({ state: 'pending', titleKeys: [movieKey(MOVIE), 'media:mid:movie'], attempts: 1 }),
+      ])
+      expect(setEntry(movieKey(MOVIE))).toMatchObject({ announcedAt: LONG_AGO })
+      nextRun()
+
+      // Still an arrival, and its notice is waiting: not queued a second time
+      await library(arrived())
+      expect(completed()).toMatchObject({ candidates: 0, arrivals: 0, alreadyQueued: 1, aliasesAdded: 0, delivery: { delivered: 1, failed: 0 } })
+      expect(announced()).toEqual([{ job: 'notifications', movies: [MOVIE], episodes: [] }])
+      expect(outbox()).toEqual([])
+      nextRun()
+
+      await library(arrived(), { forceSync: true })
+      expect(announced()).toEqual([])
+    })
+
+    it('is found again, once, when the entry that carried its notice has died and expired', async () => {
+      await announcedThenWithoutVideo()
+      mockDeliveryFailures.push(...Array.from({ length: 10 }, () => new Error('not primary')))
+      for (let run = 1; run <= 11; run++) {
+        await library(arrived())
+        nextRun()
+      }
+      expect(outbox()).toEqual([expect.objectContaining({ state: 'dead', attempts: 10 })])
+      expect(announced()).toEqual([])
+      expect(setEntry(movieKey(MOVIE))).toMatchObject({ announcedAt: LONG_AGO })
+
+      // The TTL index removes the dead entry 30 days later
+      docs('NewContentOutbox').length = 0
+      await library(arrived())
+      expect(announced()).toEqual([{ job: 'notifications', movies: [MOVIE], episodes: [] }])
+      expect(completed()).toMatchObject({ candidates: 1, arrivals: 1 })
+      nextRun()
+
+      await library(arrived(), { forceSync: true })
+      expect(announced()).toEqual([])
+    })
+
+    it('is announced once more for each time it arrives', async () => {
+      await announcedThenWithoutVideo()
+      await library(arrived())
+      expect(announced()).toHaveLength(1)
+      // Months pass, the file goes, and another one arrives
+      setDatedOn('2025-03-01T00:00:00.000Z')
+      nextRun()
+      await library(withoutVideo())
+      goneOn('2025-04-01T00:00:00.000Z')
+      expect(announced()).toEqual([])
+      nextRun()
+
+      await library(arrived(playableMovie(), '2025-06-01T00:00:00.000Z'))
+
+      expect(arrivedAt()).toBe('2025-06-01T00:00:00.000Z')
+      expect(announced()).toEqual([{ job: 'notifications', movies: [MOVIE], episodes: [] }])
+    })
+
+    describe('on two servers', () => {
+      // default outranks server2. Both hold the movie; default supplies the video.
+      const both = (onDefault, onServer2) => ({
+        default: { config: config('default'), movies: { [MOVIE]: onDefault }, tv: {} },
+        server2: { config: config('server2'), movies: { [MOVIE]: onServer2 }, tv: {} },
+      })
+
+      it('is not announced when the video only came back from a server whose own file arrived while the title still had one', async () => {
+        await started(both(playableMovie(), playableMovie()))
+        expect(announced()).toEqual([{ job: 'notifications', movies: [MOVIE], episodes: [] }])
+        setDatedOn(LONG_AGO)
+        nextRun()
+
+        // server2's folder was empty for a while and got another file: it says
+        // so from now on. default still supplies the video: nothing to announce.
+        await started(both(playableMovie(), arrived()))
+        expect(movieDoc().videoSource).toBe('default')
+        expect(movieDoc()).not.toHaveProperty('arrivedAt')
+        expect(announced()).toEqual([])
+        nextRun()
+
+        // default's file goes on a run server2 does not answer
+        await started({ default: both(withoutVideo(), arrived()).default }, { allEnabledServersProbed: false })
+        expect(movieDoc().videoURL ?? null).toBeNull()
+        expect(new Date(movieDoc().withoutVideoSince).getTime()).toBeGreaterThan(new Date(ARRIVED).getTime())
+        expect(announced()).toEqual([])
+        nextRun()
+
+        // server2 answers again, with the file it has had all along
+        await started(both(withoutVideo(), arrived()))
+
+        expect(movieDoc().videoSource).toBe('server2')
+        expect(movieDoc().videoURL).toEqual(expect.any(String))
+        expect(movieDoc()).not.toHaveProperty('arrivedAt')
+        expect(announced()).toEqual([])
+        expect(completed()).toMatchObject({ candidates: 0, arrivals: 0, alreadyAnnounced: 1 })
+      })
+
+      it('is not announced when that server\'s clock runs fast and dates its file just after the document lost its video', async () => {
+        await started(both(playableMovie(), playableMovie()))
+        setDatedOn(LONG_AGO)
+        nextRun()
+
+        // default's file went half an hour ago, on a run server2 did not answer
+        await started({ default: both(withoutVideo(), playableMovie()).default }, { allEnabledServersProbed: false })
+        goneOn(new Date(Date.now() - 30 * 60 * 1000).toISOString())
+        nextRun()
+
+        // server2's other file landed before that. Its clock, ahead of the
+        // sync's, dates it twenty minutes after
+        const dated = new Date(Date.now() - 10 * 60 * 1000).toISOString()
+        await started(both(withoutVideo(), arrived(playableMovie(), dated)))
+
+        expect(movieDoc().videoSource).toBe('server2')
+        expect(movieDoc().videoURL).toEqual(expect.any(String))
+        expect(movieDoc()).not.toHaveProperty('arrivedAt')
+        expect(announced()).toEqual([])
+      })
+
+      it('is announced once when it arrives on the server that supplies the video, whatever the other server holds', async () => {
+        await started(both(playableMovie(), playableMovie()))
+        setDatedOn(LONG_AGO)
+        nextRun()
+        await started(both(withoutVideo(), withoutVideo()))
+        goneOn()
+        nextRun()
+
+        await started(both(arrived(), withoutVideo()))
+
+        expect(movieDoc().videoSource).toBe('default')
+        expect(arrivedAt()).toBe(ARRIVED)
+        expect(announced()).toEqual([{ job: 'notifications', movies: [MOVIE], episodes: [] }])
+        expect(completed()).toMatchObject({ candidates: 1, arrivals: 1 })
+        nextRun()
+
+        await started(both(arrived(), withoutVideo()), { forceSync: true })
+        expect(announced()).toEqual([])
+      })
+    })
+
+    describe('arrivedSinceAnnounced', () => {
+      const { arrivedSinceAnnounced } = require('@src/utils/sync/run/newContent')
+      const at = (iso) => new Date(iso).getTime()
+      const movie = (arrivedAt) => ({ kind: 'movie', keys: ['movie:A', 'media:mid:a'], arrivedAt })
+
+      it('is true when the arrival is later than every date among the movie’s keys in the set', () => {
+        const set = new Map([['movie:A', at(LONG_AGO)], ['media:mid:a', at(LONG_AGO)]])
+        expect(arrivedSinceAnnounced(movie(ARRIVED), ['movie:A', 'media:mid:a'], set)).toBe(true)
+        expect(arrivedSinceAnnounced(movie(new Date(ARRIVED)), ['movie:A'], set)).toBe(true)
+      })
+
+      it('reads a Date, as the database returns it, to the millisecond', () => {
+        const announcedAt = new Date('2024-11-15T00:00:00.500Z')
+        const set = new Map([['movie:A', announcedAt.getTime()]])
+        expect(arrivedSinceAnnounced(movie(new Date('2024-11-15T00:00:00.501Z')), ['movie:A'], set)).toBe(true)
+        expect(arrivedSinceAnnounced(movie(new Date('2024-11-15T00:00:00.500Z')), ['movie:A'], set)).toBe(false)
+        expect(arrivedSinceAnnounced(movie(new Date('2024-11-15T00:00:00.499Z')), ['movie:A'], set)).toBe(false)
+      })
+
+      it('compares with the latest date: one key dated after the arrival keeps it quiet', () => {
+        const set = new Map([['movie:A', at(LONG_AGO)], ['media:mid:a', at('2025-01-01T00:00:00.000Z')]])
+        expect(arrivedSinceAnnounced(movie(ARRIVED), ['movie:A', 'media:mid:a'], set)).toBe(false)
+        // The same instant is not later
+        expect(arrivedSinceAnnounced(movie(ARRIVED), ['movie:A'], new Map([['movie:A', at(ARRIVED)]]))).toBe(false)
+      })
+
+      it('fails closed: no arrival on the document, one that cannot be read, or a key with no date', () => {
+        const set = new Map([['movie:A', at(LONG_AGO)], ['media:mid:a', null]])
+        expect(arrivedSinceAnnounced(movie(null), ['movie:A'], set)).toBe(false)
+        expect(arrivedSinceAnnounced(movie(undefined), ['movie:A'], set)).toBe(false)
+        expect(arrivedSinceAnnounced(movie('not a date'), ['movie:A'], set)).toBe(false)
+        expect(arrivedSinceAnnounced(movie(ARRIVED), ['movie:A', 'media:mid:a'], set)).toBe(false)
+      })
+
+      it('is false for a title that is not in the set, and for an episode', () => {
+        const set = new Map([['episode:S:S1E1', at(LONG_AGO)]])
+        expect(arrivedSinceAnnounced(movie(ARRIVED), [], set)).toBe(false)
+        expect(arrivedSinceAnnounced({ kind: 'episode', keys: ['episode:S:S1E1'], arrivedAt: ARRIVED }, ['episode:S:S1E1'], set)).toBe(false)
+      })
     })
   })
 
