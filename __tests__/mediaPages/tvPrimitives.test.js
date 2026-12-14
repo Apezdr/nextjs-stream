@@ -198,6 +198,24 @@ describe('PrimaryPlayButton', () => {
     expect(screen.getByRole('link', { name: 'Watch again' })).toBeInTheDocument()
   })
 
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['empty', ''],
+  ])('is no link when the title has no video (videoURL %s), whatever position the server sent', (_label, videoURL) => {
+    render(<PrimaryPlayButton.default videoURL={videoURL} playHref={PLAY_HREF} noun="S1 · E1" watchHistory={inProgress} />)
+    expect(screen.queryByRole('link')).toBeNull()
+    const stand = screen.getByText('Not available')
+    expect(stand).toHaveAttribute('data-primary-action', 'unavailable')
+    expect(stand).toHaveClass('h-12')
+  })
+
+  it('is no link without a video while the position is still on its way, at the sticky bar size too', () => {
+    render(<PrimaryPlayButton.default videoURL={null} playHref={PLAY_HREF} size="sm" />)
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.getByText('Not available')).toHaveClass('h-9')
+  })
+
   it('exports the class strings from the plain module and re-exports them from the client ones', () => {
     expect(PrimaryPlayButton.PRIMARY_CLASSES).toBe(PRIMARY_CLASSES)
     expect(ActionRow.SECONDARY_CLASSES).toBe(SECONDARY_CLASSES)

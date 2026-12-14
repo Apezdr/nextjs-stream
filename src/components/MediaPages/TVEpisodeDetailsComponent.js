@@ -8,7 +8,7 @@ import WatchProgressPanel from '@components/WatchProgress/WatchProgressPanel'
 import WatchingNowLine from '@components/WatchingNow/WatchingNowLine'
 import AdminEditButton from '@components/MediaPages/AdminEditButton'
 import { WatchedByLine } from './ViewCount'
-import { Trail, MetaLine, DetailsPanel } from './details/Primitives'
+import { Trail, MetaLine, DetailsPanel, NoVideoNote } from './details/Primitives'
 import EpisodeThumbnail from './details/EpisodeThumbnail'
 import ArtworkButton from './details/ArtworkButton'
 import ActionRow from './details/ActionRow'
@@ -179,7 +179,11 @@ const TVEpisodeDetailsComponent = ({ media }) => {
             noun="episode"
             restartNoun=""
           />
-          {media.videoURL ? <WatchProgressPanel {...progressProps} playHref={hrefs.play} className="mt-5 max-w-xl" /> : null}
+          {media.videoURL ? (
+            <WatchProgressPanel {...progressProps} playHref={hrefs.play} className="mt-5 max-w-xl" />
+          ) : (
+            <NoVideoNote noun="episode" className="mt-3" />
+          )}
         </div>
       </header>
 

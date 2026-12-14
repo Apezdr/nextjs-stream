@@ -236,6 +236,55 @@ describe('MovieDetailsComponent', () => {
   })
 })
 
+// A title can be in the catalog with no video: a folder that holds only its
+// artwork, or a file that is being replaced. Lists leave it out, but its page
+// still opens by its address (mediaVisibility.js), so the page itself must not
+// offer to play it: the player has nothing to open.
+describe('a title with no video', () => {
+  const playLinks = () => Array.from(document.querySelectorAll('a[href]')).filter((a) => /\/play([?#]|$)/.test(a.getAttribute('href')))
+  const without = (doc, videoURL) => {
+    const { normalizedVideoId, mediaId, ...rest } = doc
+    return { ...rest, videoURL }
+  }
+
+  it('finds the way into the player on a page whose title has one (so the checks below mean something)', () => {
+    render(<MovieDetailsComponent media={hobbit} />)
+    // The hero's button and the sticky bar's
+    expect(playLinks()).toHaveLength(2)
+    expect(screen.queryByText('Not available')).toBeNull()
+    expect(screen.queryByText(/There is no video/)).toBeNull()
+  })
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['empty', ''],
+  ])('gives the movie page no way into the player when videoURL is %s', (_label, videoURL) => {
+    render(<MovieDetailsComponent media={without(hobbit, videoURL)} />)
+
+    expect(playLinks()).toEqual([])
+    // "Not available" stands where the button was, in the hero and in the sticky bar
+    const stand = screen.getAllByText('Not available')
+    expect(stand).toHaveLength(2)
+    stand.forEach((el) => expect(el).toHaveAttribute('data-primary-action', 'unavailable'))
+    expect(within(screen.getByTestId('sticky-title-bar')).getByText('Not available')).toBeInTheDocument()
+    expect(screen.getByText('There is no video for this movie right now.')).toBeInTheDocument()
+
+    // The rest of the row is as it was
+    expect(screen.getByRole('link', { name: /trailer/i })).toHaveAttribute('href', 'https://www.youtube.com/watch?v=abc')
+    expect(screen.getByRole('button', { name: /my list/i })).toBeInTheDocument()
+  })
+
+  it('gives the episode page none either', () => {
+    render(<TVEpisodeDetailsComponent media={without(countdown, null)} />)
+
+    expect(playLinks()).toEqual([])
+    expect(screen.getAllByText('Not available')).toHaveLength(2)
+    expect(screen.getByText('There is no video for this episode right now.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /my list/i })).toBeInTheDocument()
+  })
+})
+
 describe('TVEpisodeDetailsComponent', () => {
   // The loader's navigation fields (additive, always present for a real episode)
   const withNeighbours = {
