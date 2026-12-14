@@ -44,6 +44,11 @@ prefetch in `next dev`.
   - The HTML the server sends for `/` and `/list` has no `<main>` at opacity 0.
   - `e2e/navigation-stability.spec.js`: sixteen unsettled back/forward steps then
     a click that must still navigate; scroll retained when stepping episodes.
+  - `e2e/notification-panel.spec.js`: a notification title too long for its row
+    is cut with an ellipsis, in the bell's panel and on `/notifications` at phone
+    width, and neither scrolls sideways. Not a prefetch contract: it measures
+    layout, which jest cannot. It answers the notifications API from a fixture,
+    so it needs no particular account data, and it passes against `next dev` too.
   - History: 2026-09-19 baseline with Partial Prefetching off, Next 16.3.5:
     3 passed (TV card, movie card, banner). After adoption and the global flag:
     8 passed. 2026-09-20, with page shells for the player, watchlist,
