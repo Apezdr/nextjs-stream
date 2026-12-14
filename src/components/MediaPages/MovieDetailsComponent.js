@@ -9,7 +9,7 @@ import WatchProgressPanel from '@components/WatchProgress/WatchProgressPanel'
 import WatchingNowLine from '@components/WatchingNow/WatchingNowLine'
 import AdminEditButton from '@components/MediaPages/AdminEditButton'
 import { WatchedByLine } from './ViewCount'
-import { Breadcrumb, MetaLine, DetailsPanel } from './details/Primitives'
+import { Breadcrumb, MetaLine, DetailsPanel, NoVideoNote } from './details/Primitives'
 import HeroPoster from './details/HeroPoster'
 import ArtworkButton from './details/ArtworkButton'
 import ActionRow from './details/ActionRow'
@@ -111,7 +111,11 @@ const MovieDetailsComponent = ({ media, access }) => {
             trailerUrl={trailer_url || null}
             watchlist={{ mediaId: media.id ?? media._id, tmdbId: metadata?.id, mediaType: 'movie', title }}
           />
-          {media.videoURL ? <WatchProgressPanel {...progressProps} playHref={playHref} className="mt-5 max-w-xl" /> : null}
+          {media.videoURL ? (
+            <WatchProgressPanel {...progressProps} playHref={playHref} className="mt-5 max-w-xl" />
+          ) : (
+            <NoVideoNote noun="movie" className="mt-3" />
+          )}
         </div>
       </header>
 

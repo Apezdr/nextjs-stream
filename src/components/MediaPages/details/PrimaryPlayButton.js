@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { ArrowPathIcon, PlayIcon } from '@heroicons/react/20/solid'
+import { ArrowPathIcon, NoSymbolIcon, PlayIcon } from '@heroicons/react/20/solid'
 import { classNames } from '@src/utils'
+import { hasVideoToPlay } from '@src/utils/media/playable'
 import useWatchPosition from '@components/WatchProgress/useWatchPosition'
 import { primaryAction } from '@components/WatchProgress/primaryAction'
-import { PRIMARY_CLASSES, PRIMARY_CLASSES_SM } from './Primitives'
+import { PRIMARY_CLASSES, PRIMARY_CLASSES_SM, UNAVAILABLE_CLASSES, UNAVAILABLE_CLASSES_SM } from './Primitives'
 
 // Re-exported for client surfaces that render a matching primary. A server
 // component should import it from './Primitives' (see the note there).
@@ -56,8 +57,12 @@ const labelWith = (verb, noun) => (typeof noun === 'string' && noun.length > 0 ?
  * "Play Episode 3". `restartNoun` is the noun after "Watch again" (defaults
  * to `noun`; '' drops it, so a page can say "Watch again" alone).
  *
+ * A title with no video (a folder that holds only its artwork, a file that
+ * is being replaced) gets no button: "Not available" stands in its place, in
+ * the same box, and links nowhere. The player has nothing to open for it.
+ *
  * @param {Object} props
- * @param {string|null} props.videoURL
+ * @param {string|null} props.videoURL - null when the title has no video
  * @param {string|null} [props.mediaId]
  * @param {string|null} [props.normalizedVideoId] - the hash of the title's file, as the server gave it
  * @param {number|null} [props.durationMs]
@@ -88,6 +93,16 @@ export default function PrimaryPlayButton({
   const label = labelWith(action.label, action.restart ? restartNoun : noun)
   const buttonClasses = classNames(size === 'sm' ? PRIMARY_CLASSES_SM : PRIMARY_CLASSES, className)
   const iconClasses = size === 'sm' ? 'size-4' : 'size-5'
+
+  // Nothing to play: say so, and link nowhere
+  if (!hasVideoToPlay(videoURL)) {
+    return (
+      <span className={classNames(size === 'sm' ? UNAVAILABLE_CLASSES_SM : UNAVAILABLE_CLASSES, className)} data-primary-action="unavailable">
+        <NoSymbolIcon className={iconClasses} aria-hidden="true" />
+        Not available
+      </span>
+    )
+  }
 
   // The server had the answer: the button was never without its word
   if (watchHistory !== null) {

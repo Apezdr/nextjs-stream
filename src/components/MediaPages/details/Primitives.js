@@ -27,6 +27,26 @@ export const PRIMARY_CLASSES_SM = `${PRIMARY_BASE} h-9 px-4 text-sm gap-1.5`
 export const SECONDARY_CLASSES =
   'inline-flex h-12 items-center gap-2 rounded-md border border-white/25 px-4 text-sm font-medium text-white transition-colors hover:border-white/50 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300'
 
+/**
+ * What stands in the primary button's place when the title has no video: the
+ * same box at the same two sizes, so the row keeps its shape, with nothing to
+ * press.
+ */
+const UNAVAILABLE_BASE =
+  'inline-flex cursor-not-allowed items-center justify-center rounded-md border border-white/15 bg-white/5 font-semibold text-white/60'
+export const UNAVAILABLE_CLASSES = `${UNAVAILABLE_BASE} h-12 px-6 text-base gap-2`
+export const UNAVAILABLE_CLASSES_SM = `${UNAVAILABLE_BASE} h-9 px-4 text-sm gap-1.5`
+
+/**
+ * The line under the action row of a title that has no video: why there is
+ * nothing to play.
+ *
+ * @param {{ noun?: string, className?: string }} props - `noun` is what the page is about ("movie", "episode")
+ */
+export function NoVideoNote({ noun = 'title', className = '' }) {
+  return <p className={classNames('text-sm text-white/60', className)}>There is no video for this {noun} right now.</p>
+}
+
 /** The focus ring every link on the info pages shares. */
 const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300'
 

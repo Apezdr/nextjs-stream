@@ -1,5 +1,7 @@
 import MainVideoPlayer from './MainVideoPlayer'
+import PlaybackUnavailable from './PlaybackUnavailable'
 import { buildURL, getFullImageUrl } from '@src/utils'
+import { hasVideoToPlay } from '@src/utils/media/playable'
 import { mintCastPlaybackToken } from '@src/lib/castPlaybackToken'
 import { generateNormalizedVideoId } from '@src/utils/videoIdentity'
 import Media_Poster from '../MediaPoster'
@@ -90,23 +92,26 @@ async function VideoPlayer({
   // master request may legitimately block on the transcoder's one-time
   // keyframe scan, and the serve layer already health-checked it; (2) reuse
   // the parent view's result instead of re-HEADing; (3) legacy self-check.
+  // A title with no video has no address to check: nothing is requested for
+  // it, and the page says so instead of reporting a failed check.
+  const hasVideo = hasVideoToPlay(videoURL)
   const isManifestURL = /\.m3u8($|\?)/i.test(videoURL || '')
-  const isValidVideoURL = isManifestURL
-    ? true
-    : typeof preflightedIsValid === 'boolean'
-      ? preflightedIsValid
-      : shouldValidateURL
-        ? await validateVideoURL(videoURL, updateValidationStatus)
-        : true
+  const isValidVideoURL = !hasVideo
+    ? false
+    : isManifestURL
+      ? true
+      : typeof preflightedIsValid === 'boolean'
+        ? preflightedIsValid
+        : shouldValidateURL
+          ? await validateVideoURL(videoURL, updateValidationStatus)
+          : true
   if (!isValidVideoURL) {
     return (
-      <div className="w-96">
+      <PlaybackUnavailable reason={hasVideo ? 'unreachable' : 'no-video'} backHref={goBack || null} title={media?.title || null}>
         {media?.posterURL ? (
           <Suspense><Media_Poster contClassName="relative" media={media} alt={media.title} /></Suspense>
         ) : null}
-        <div className="font-bold mt-4">Looks like we've got an error on our side:</div>
-        <div>The video URL is invalid or unreachable.</div>
-        {process.env.NODE_ENV === 'development' ? (
+        {hasVideo && process.env.NODE_ENV === 'development' ? (
           <div className="error-box mt-4 p-4 border border-red-500 bg-red-100 text-red-700 rounded-lg">
             <span className="font-bold block text-sm uppercase underline">
               Encountered an Error
@@ -123,7 +128,7 @@ async function VideoPlayer({
             </span>
           </div>
         ) : null}
-      </div>
+      </PlaybackUnavailable>
     )
   }
 
