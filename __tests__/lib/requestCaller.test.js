@@ -65,11 +65,11 @@ describe('credentialFingerprint', () => {
 
 describe('recording the caller', () => {
   it('records a user by id', () => {
-    recordUserCaller('6578feca7317f7b672cebb5e')
+    recordUserCaller('64b0c0de0000000000cc0001')
 
     expect(span.setAttributes).toHaveBeenCalledWith({
       'nextjs_stream.caller.type': 'user',
-      'user.id': '6578feca7317f7b672cebb5e',
+      'user.id': '64b0c0de0000000000cc0001',
     })
   })
 

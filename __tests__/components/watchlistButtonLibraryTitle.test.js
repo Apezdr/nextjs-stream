@@ -19,7 +19,7 @@ jest.mock('@src/utils/conditionalFetch', () => ({ fetchWithETag: (...args) => mo
 const WatchlistButton = require('@components/WatchlistButton').default
 
 // The catalog document's _id: what a title page hands the button as mediaId
-const SINTEL_DOC = '6a4fa5575bd6dc41316ddacd'
+const SINTEL_DOC = '64b0c0de0000000000bb0001'
 
 const renderButton = (props) =>
   render(

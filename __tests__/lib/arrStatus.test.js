@@ -17,7 +17,7 @@ const { MAX_STATUS_ITEMS, getArrStatuses, parseStatusItems } = require('@src/lib
 
 const originalEnv = process.env
 // A manager: every service, no limits. Status reads only which services are allowed.
-const MANAGER = { userId: 'u1', userName: 'Adam', permissions: { profiles: { radarr: 'all', sonarr: 'all' }, manual: true, anyTitle: true, manage: true } }
+const MANAGER = { userId: 'u1', userName: 'Alex', permissions: { profiles: { radarr: 'all', sonarr: 'all' }, manual: true, anyTitle: true, manage: true } }
 
 beforeEach(() => {
   jest.clearAllMocks()

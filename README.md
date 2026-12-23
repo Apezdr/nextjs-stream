@@ -127,8 +127,8 @@ To implement the NextJS-Stream app, follow these steps:
 
    ```yaml
    environment:
-     NODE_SERVER_URL: 'https://personalserver.example.com/nodejs'
-     NODE_SERVER_INTERNAL_URL: 'http://192.168.1.39:3000'
+     NODE_SERVER_URL: 'https://files.example.com/nodejs'
+     NODE_SERVER_INTERNAL_URL: 'http://192.168.1.20:3000'
    ```
 
    **[`.env.local`](.env.local:1) (Development):**

@@ -6,7 +6,7 @@
     },
     "signoz": {
       "type": "http",
-      "url": "http://192.168.1.39:8000/mcp"
+      "url": "${SIGNOZ_MCP_URL:-http://localhost:8000/mcp}"
     }
   }
 }

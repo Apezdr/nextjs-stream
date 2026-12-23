@@ -137,15 +137,15 @@ describe('castSdk', () => {
     })
 
     it('names the television, not the receiver application', () => {
-      makeSdk({ device: 'Living Room TV', receiverApp: 'Adam Cinema - Local' })
-      // "Casting to Adam Cinema - Local" tells the user nothing about where the
+      makeSdk({ device: 'Living Room TV', receiverApp: 'Home Cinema - Local' })
+      // "Casting to Home Cinema - Local" tells the user nothing about where the
       // film is playing; RemotePlayer.displayName is the app name, and only
       // getCastDevice().friendlyName is the device.
       expect(readCastSnapshot().deviceName).toBe('Living Room TV')
     })
 
     it('says nothing rather than something wrong when the device is unknown', () => {
-      const sdk = makeSdk({ receiverApp: 'Adam Cinema - Local' })
+      const sdk = makeSdk({ receiverApp: 'Home Cinema - Local' })
       sdk.context._session.getCastDevice = () => null
       expect(readCastSnapshot().deviceName).toBeNull()
     })

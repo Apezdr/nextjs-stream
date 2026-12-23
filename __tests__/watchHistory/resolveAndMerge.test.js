@@ -40,7 +40,7 @@ const {
 } = require('@src/utils/watchHistory/resolve')
 const { computeWatchProgress, WATCH_COMPLETION_PERCENT } = require('@src/utils/watchHistory/progress')
 
-const RAW = 'https://personalserver.example.com/movies/Nosferatu/Nosferatu.2024.REPACK.mp4'
+const RAW = 'https://files.example.com/movies/Nosferatu/Nosferatu.2024.REPACK.mp4'
 // base64url of "movies/Nosferatu/Nosferatu.2024.REPACK.mp4"
 const KEY = Buffer.from('movies/Nosferatu/Nosferatu.2024.REPACK.mp4').toString('base64url')
 const JIT = `https://transcoder.example.com/stream/${KEY}/master.m3u8`

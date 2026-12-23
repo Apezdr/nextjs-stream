@@ -24,7 +24,7 @@ const sortPlaylist = (body) =>
     body: JSON.stringify(body),
   }))
 
-const playlistId = '68eda138767b1e172b9d7a01'
+const playlistId = '64b0c0de0000000000aa7a01'
 
 it('moves the playlists stamp after a successful write', async () => {
   mockUpdatePlaylistSorting.mockResolvedValueOnce(true)

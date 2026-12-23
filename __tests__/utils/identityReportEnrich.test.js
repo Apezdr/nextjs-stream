@@ -32,7 +32,7 @@ describe('enrichIdentityReport', () => {
       expect(movies).toEqual(['The End?', 'Big Buck Bunny'])
       expect(tv).toEqual(['Local Show'])
       return [
-        { mediaType: 'movie', originalTitle: 'The End?', tmdbId: 464737, title: 'The End?', id: '6a4fa5575bd6dc41316ddacd' },
+        { mediaType: 'movie', originalTitle: 'The End?', tmdbId: 464737, title: 'The End?', id: '64b0c0de0000000000bb0001' },
         { mediaType: 'tv', originalTitle: 'Local Show', tmdbId: null, title: 'Local Show', id: 'abc' },
       ]
     })
@@ -40,7 +40,7 @@ describe('enrichIdentityReport', () => {
     const out = await enrichIdentityReport(report, lookup)
 
     expect(out.unmanaged.catalog).toEqual({
-      'movies/The End?': { tmdbId: 464737, title: 'The End?', id: '6a4fa5575bd6dc41316ddacd' },
+      'movies/The End?': { tmdbId: 464737, title: 'The End?', id: '64b0c0de0000000000bb0001' },
       'tv/Local Show': { tmdbId: null, title: 'Local Show', id: 'abc' },
     })
     // The processor's own lists are untouched.

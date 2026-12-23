@@ -69,7 +69,7 @@ describe('GET /api/authenticated/admin/identity/[endpoint]', () => {
 
   it('joins unmanaged folders to the catalog so the page can pair them by TMDB id', async () => {
     mockRows.FlatMovies = [
-      { _id: { toString: () => '6a4fa5575bd6dc41316ddacd' }, originalTitle: 'The End?', title: 'The End?', metadata: { id: 464737 } },
+      { _id: { toString: () => '64b0c0de0000000000bb0001' }, originalTitle: 'The End?', title: 'The End?', metadata: { id: 464737 } },
       { _id: { toString: () => 'other' }, originalTitle: 'Unrelated', title: 'Unrelated', metadata: { id: 1 } },
     ]
     mockRows.FlatTVShows = [{ _id: { toString: () => 'tv1' }, originalTitle: 'Local Show', title: 'Local Show', metadata: {} }]
@@ -84,7 +84,7 @@ describe('GET /api/authenticated/admin/identity/[endpoint]', () => {
 
     expect(body.unmanaged.items).toEqual(['movies/The End?', 'tv/Local Show'])
     expect(body.unmanaged.catalog).toEqual({
-      'movies/The End?': { tmdbId: 464737, title: 'The End?', id: '6a4fa5575bd6dc41316ddacd' },
+      'movies/The End?': { tmdbId: 464737, title: 'The End?', id: '64b0c0de0000000000bb0001' },
       'tv/Local Show': { tmdbId: null, title: 'Local Show', id: 'tv1' },
     })
   })

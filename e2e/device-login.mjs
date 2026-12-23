@@ -11,8 +11,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import baseUrl from './baseUrl.js'
 
-const BASE_URL = process.env.BASE_URL || 'https://cinema-local.adamdrumm.com'
+const BASE_URL = baseUrl
 const CLIENT_ID = 'e2e-instant-navigation'
 const TOKEN_FILE = resolve(dirname(fileURLToPath(import.meta.url)), '.auth/token')
 

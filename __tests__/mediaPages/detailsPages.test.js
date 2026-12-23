@@ -214,7 +214,7 @@ describe('MovieDetailsComponent', () => {
     expect(within(panel).getByText('3840 × 2160 (4K)')).toBeInTheDocument()
     expect(within(panel).getByText('HEVC (H.265) · 10-bit')).toBeInTheDocument()
     expect(within(panel).getByText('MKV · 56.81 GB')).toBeInTheDocument()
-    expect(within(panel).queryByText(/adamdrumm|example.com/)).not.toBeInTheDocument()
+    expect(within(panel).queryByText(/example\.com/)).not.toBeInTheDocument()
   })
 
   it('says where the viewer is watching this movie', () => {

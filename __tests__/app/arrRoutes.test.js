@@ -36,7 +36,7 @@ const statusRoute = require('@src/app/api/authenticated/arr/status/route')
 // What requireArrAccess() answers for an admin
 const ADMIN = {
   userId: '64b7f0c2a1b2c3d4e5f60718',
-  userName: 'Adam',
+  userName: 'Alex',
   permissions: { profiles: { radarr: 'all', sonarr: 'all' }, manual: true, anyTitle: true, manage: true },
 }
 const BASE = 'http://localhost/api/authenticated/arr'
@@ -92,7 +92,7 @@ describe('POST (add)', () => {
       tmdbId: 11,
       mediaType: 'movie',
       setBy: ADMIN.userId,
-      setByUsername: 'Adam',
+      setByUsername: 'Alex',
       source: 'radarr',
     })
   })

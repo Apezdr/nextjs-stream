@@ -16,10 +16,10 @@ const B64_URLSAFE = B64.replace(/\+/g, '-').replace(/\//g, '_')
 
 describe('generateNormalizedVideoId', () => {
   test('pins the production hash for a direct file-server URL (no churn)', () => {
-    expect(generateNormalizedVideoId(`https://personalserver.adamdrumm.com/${REL}`)).toBe(REL_HASH)
+    expect(generateNormalizedVideoId(`https://files.example.com/${REL}`)).toBe(REL_HASH)
     expect(
       generateNormalizedVideoId(
-        'https://personalserver.adamdrumm.com/movies/Lou/Lou.2017.1080p.BluRay.REMUX.AVC.DTS-HD.MA.7.1-EPSiLON-xpost.mp4'
+        'https://files.example.com/movies/Lou/Lou.2017.1080p.BluRay.REMUX.AVC.DTS-HD.MA.7.1-EPSiLON-xpost.mp4'
       )
     ).toBe('308928ae59a39e40')
   })
@@ -30,7 +30,7 @@ describe('generateNormalizedVideoId', () => {
 
   test('JIT master.m3u8 URL canonicalizes to the source identity', () => {
     expect(
-      generateNormalizedVideoId(`https://transcoder.adamdrumm.com/stream/${B64}/master.m3u8`)
+      generateNormalizedVideoId(`https://transcoder.example.com/stream/${B64}/master.m3u8`)
     ).toBe(REL_HASH)
   })
 
@@ -39,9 +39,9 @@ describe('generateNormalizedVideoId', () => {
     // rungs of the 2160p Backrooms file (= REL). Before the rung fix these
     // hashed as opaque pathnames (393f6c8b…/305cd958…), forking identity.
     const v2 =
-      'https://transcoder.adamdrumm.com/stream/bW92aWVzL0JhY2tyb29tcy9CYWNrcm9vbXMuMjAyNi4yMTYwcC5pVC5XRUItREwuRFYuSERSMTArLUJlbi5UaGUuTWVuLm1wNA/v/2/index.m3u8'
+      'https://transcoder.example.com/stream/bW92aWVzL0JhY2tyb29tcy9CYWNrcm9vbXMuMjAyNi4yMTYwcC5pVC5XRUItREwuRFYuSERSMTArLUJlbi5UaGUuTWVuLm1wNA/v/2/index.m3u8'
     const v1 =
-      'https://transcoder.adamdrumm.com/stream/bW92aWVzL0JhY2tyb29tcy9CYWNrcm9vbXMuMjAyNi4yMTYwcC5pVC5XRUItREwuRFYuSERSMTArLUJlbi5UaGUuTWVuLm1wNA/v/1/index.m3u8'
+      'https://transcoder.example.com/stream/bW92aWVzL0JhY2tyb29tcy9CYWNrcm9vbXMuMjAyNi4yMTYwcC5pVC5XRUItREwuRFYuSERSMTArLUJlbi5UaGUuTWVuLm1wNA/v/1/index.m3u8'
     expect(generateNormalizedVideoId(v2)).toBe(REL_HASH)
     expect(generateNormalizedVideoId(v1)).toBe(REL_HASH)
   })
@@ -50,28 +50,28 @@ describe('generateNormalizedVideoId', () => {
     // Exact videoId stored in a production WatchHistory row; its canonical
     // identity must equal the direct-play 1080p hash.
     const jitVideoId =
-      'https://transcoder.adamdrumm.com/stream/bW92aWVzL0JhY2tyb29tcy9CYWNrcm9vbXMuMjAyNi4xMDgwcC5BTVpOLldFQi1ETC5ERFA1LjEuQXRtb3MuSC4yNjQtQllORFIubXA0/master.m3u8'
+      'https://transcoder.example.com/stream/bW92aWVzL0JhY2tyb29tcy9CYWNrcm9vbXMuMjAyNi4xMDgwcC5BTVpOLldFQi1ETC5ERFA1LjEuQXRtb3MuSC4yNjQtQllORFIubXA0/master.m3u8'
     expect(generateNormalizedVideoId(jitVideoId)).toBe('19ce3a0b316c7251')
     expect(
       generateNormalizedVideoId(
-        'https://personalserver.adamdrumm.com/movies/Backrooms/Backrooms.2026.1080p.AMZN.WEB-DL.DDP5.1.Atmos.H.264-BYNDR.mp4'
+        'https://files.example.com/movies/Backrooms/Backrooms.2026.1080p.AMZN.WEB-DL.DDP5.1.Atmos.H.264-BYNDR.mp4'
       )
     ).toBe('19ce3a0b316c7251')
   })
 
   test('url-safe base64 alphabet and padding variants canonicalize identically', () => {
     expect(
-      generateNormalizedVideoId(`https://transcoder.adamdrumm.com/stream/${B64_URLSAFE}/master.m3u8`)
+      generateNormalizedVideoId(`https://transcoder.example.com/stream/${B64_URLSAFE}/master.m3u8`)
     ).toBe(REL_HASH)
     const padded = Buffer.from(REL).toString('base64') // may include '='
     expect(
-      generateNormalizedVideoId(`https://transcoder.adamdrumm.com/stream/${padded}/master.m3u8`)
+      generateNormalizedVideoId(`https://transcoder.example.com/stream/${padded}/master.m3u8`)
     ).toBe(REL_HASH)
   })
 
   test('DASH manifest.mpd canonicalizes identically to HLS', () => {
     expect(
-      generateNormalizedVideoId(`https://transcoder.adamdrumm.com/stream/${B64}/manifest.mpd`)
+      generateNormalizedVideoId(`https://transcoder.example.com/stream/${B64}/manifest.mpd`)
     ).toBe(REL_HASH)
   })
 
@@ -98,7 +98,7 @@ describe('generateNormalizedVideoId', () => {
 
   test('percent-encoded paths hash stably (decode-loop regression)', () => {
     const encoded = generateNormalizedVideoId(
-      'https://personalserver.adamdrumm.com/movies/Partly%20Cloudy/Partly.Cloudy.2009.BluRay.1080p.DD5.1-EX.AVC.REMUX-FraMeSToR.mp4'
+      'https://files.example.com/movies/Partly%20Cloudy/Partly.Cloudy.2009.BluRay.1080p.DD5.1-EX.AVC.REMUX-FraMeSToR.mp4'
     )
     expect(encoded).toBe('eb1a24a1c68b9990') // production-verified
   })
@@ -167,9 +167,9 @@ describe('WHATWG serialization parity (spaced/non-ASCII paths)', () => {
   test('Kingdom of Heaven production pair: jit === direct', () => {
     // b64 captured from the live transcoder; path contains spaces.
     const jit =
-      'https://transcoder.adamdrumm.com/stream/bW92aWVzL0tpbmdkb20gb2YgSGVhdmVuL0tpbmdkb20ub2YuSGVhdmVuLjIwMDUuREMuNEsuSERSLkRWLjIxNjBwLkJEUmVtdXguSXRhLkVuZy54MjY1LU5BSE9NLm1rdg/master.m3u8'
+      'https://transcoder.example.com/stream/bW92aWVzL0tpbmdkb20gb2YgSGVhdmVuL0tpbmdkb20ub2YuSGVhdmVuLjIwMDUuREMuNEsuSERSLkRWLjIxNjBwLkJEUmVtdXguSXRhLkVuZy54MjY1LU5BSE9NLm1rdg/master.m3u8'
     const direct =
-      'https://personalserver.adamdrumm.com/movies/Kingdom%20of%20Heaven/Kingdom.of.Heaven.2005.DC.4K.HDR.DV.2160p.BDRemux.Ita.Eng.x265-NAHOM.mkv'
+      'https://files.example.com/movies/Kingdom%20of%20Heaven/Kingdom.of.Heaven.2005.DC.4K.HDR.DV.2160p.BDRemux.Ita.Eng.x265-NAHOM.mkv'
     expect(generateNormalizedVideoId(jit)).toBe(generateNormalizedVideoId(direct))
   })
 
