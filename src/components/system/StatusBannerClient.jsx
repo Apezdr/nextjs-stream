@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from 'react';
+import { usePathname } from 'next/navigation';
 import { useSystemStatus } from '@src/contexts/SystemStatusContext';
 import { formatServerLabel } from '@src/utils/serverLabel';
 
@@ -31,6 +32,13 @@ function bannerReducer(state, action) {
   }
 }
 
+// Where each shape of the banner sits. The admin pages have a menu 18rem wide
+// down the left of a large screen (admin/layout.js), drawn over anything there.
+const PLACES = {
+  site: { bar: 'left-0', docked: 'left-3', pill: 'left-1/2' },
+  admin: { bar: 'left-0 lg:left-72', docked: 'left-3 lg:left-[18.75rem]', pill: 'left-1/2 lg:left-[calc(50%+9rem)]' },
+};
+
 /**
  * Format a date string as "time ago"
  * @param {string} dateStr - ISO date string
@@ -59,6 +67,7 @@ function formatTimeAgo(dateStr) {
  */
 export default function StatusBannerClient({ status: initialStatus }) {
   const [, setTimeAgoRefresh] = useState(0); // Trigger time ago refreshes
+  const place = /^\/admin(\/|$)/.test(usePathname() ?? '') ? PLACES.admin : PLACES.site;
 
   // useSyncExternalStore with a server snapshot of `false` is the official React
   // API for client-only values. The server/SSR render always receives the server
@@ -152,21 +161,29 @@ export default function StatusBannerClient({ status: initialStatus }) {
   // Measured rather than hardcoded because the height depends on how long the
   // status message wraps, and the expanded pill is a different shape again.
   // The bottom-docked variant leaves it at zero: it is not in anyone's way.
+  //
+  // --system-bar-height is the full-width critical bar's alone. It stays until
+  // dismissed, so a page may move down for it; the floating pill is gone in
+  // seconds and nothing should jump for that.
   const topBannerRef = useRef(null);
   useEffect(() => {
     const root = document.documentElement;
     const el = topBannerRef.current;
 
-    if (!el) {
+    const clear = () => {
       root.style.removeProperty('--system-banner-bottom');
+      root.style.removeProperty('--system-bar-height');
+    };
+
+    if (!el) {
+      clear();
       return undefined;
     }
 
     const measure = () => {
-      root.style.setProperty(
-        '--system-banner-bottom',
-        `${Math.round(el.getBoundingClientRect().bottom)}px`
-      );
+      const bottom = `${Math.round(el.getBoundingClientRect().bottom)}px`;
+      root.style.setProperty('--system-banner-bottom', bottom);
+      if (status.level === 'critical') root.style.setProperty('--system-bar-height', bottom);
     };
 
     measure();
@@ -176,7 +193,7 @@ export default function StatusBannerClient({ status: initialStatus }) {
 
     return () => {
       observer?.disconnect();
-      root.style.removeProperty('--system-banner-bottom');
+      clear();
     };
   }, [visible, status.level, docked, expanded]);
   
@@ -260,7 +277,7 @@ export default function StatusBannerClient({ status: initialStatus }) {
     return (
       <div
         ref={topBannerRef}
-        className="fixed top-0 left-0 right-0 z-50 bg-red-600 text-white shadow-lg border-b-2 border-red-800"
+        className={`fixed top-0 ${place.bar} right-0 z-50 bg-red-600 text-white shadow-lg border-b-2 border-red-800`}
       >
         <div className="container mx-auto px-4 py-3">
           <div className="flex justify-between items-center gap-3">
@@ -304,7 +321,7 @@ export default function StatusBannerClient({ status: initialStatus }) {
     // Docked state - compact pill on left edge
     return (
       <div 
-        className="fixed bottom-4 left-3 sm:left-3 z-50 group cursor-pointer"
+        className={`fixed bottom-4 ${place.docked} z-50 group cursor-pointer`}
         onClick={() => dispatchBanner({ type: 'expand' })}
       >
         <div className="rounded-full bg-[rgba(18,18,24,0.55)] backdrop-blur-md border border-white/10 shadow-lg px-3 py-2 flex items-center gap-2 transition-all duration-300 hover:bg-[rgba(18,18,24,0.75)]">
@@ -332,7 +349,7 @@ export default function StatusBannerClient({ status: initialStatus }) {
       {/* Floating pill */}
       <div
         ref={topBannerRef}
-        className={`fixed z-50 transition-all duration-300 ease-out top-4 left-1/2 -translate-x-1/2 w-[min(92vw,560px)]`}
+        className={`fixed z-50 transition-all duration-300 ease-out top-4 ${place.pill} -translate-x-1/2 w-[min(92vw,560px)]`}
       >
         <div className={`
           rounded-2xl bg-[rgba(18,18,24,0.62)] backdrop-blur-md 
