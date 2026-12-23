@@ -12,36 +12,8 @@ import { findLiveSessions } from '@src/utils/playbackPresence/live'
 import { livePosition } from '@src/utils/playbackPresence/rules'
 import { getTranscoderTargets, fetchTargetSessions } from '@src/utils/jit/transcoderAdmin'
 import { recordSamplerDuration } from '@src/utils/monitor_server_load'
+import { lookupTitles } from './titlesByVideoId'
 import { sessionVideoId, shapeTranscoderDashboard } from './transcoderSessionsJoin'
-
-async function lookupTitles(db, ids) {
-  if (ids.length === 0) return new Map()
-  const filter = { normalizedVideoId: { $in: ids } }
-  const [movies, episodes] = await Promise.all([
-    db
-      .collection('FlatMovies')
-      .find(filter, { projection: { normalizedVideoId: 1, title: 1, originalTitle: 1, duration: 1 } })
-      .toArray(),
-    db
-      .collection('FlatEpisodes')
-      .find(filter, {
-        projection: {
-          normalizedVideoId: 1,
-          showTitle: 1,
-          originalTitle: 1,
-          seasonNumber: 1,
-          episodeNumber: 1,
-          title: 1,
-          duration: 1,
-        },
-      })
-      .toArray(),
-  ])
-  const titles = new Map()
-  for (const m of movies) titles.set(m.normalizedVideoId, { kind: 'movie', ...m })
-  for (const e of episodes) titles.set(e.normalizedVideoId, { kind: 'episode', ...e })
-  return titles
-}
 
 /**
  * Who is watching each title now. A transcoder session knows its title only by

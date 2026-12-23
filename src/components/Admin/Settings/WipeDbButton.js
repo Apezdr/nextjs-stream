@@ -1,3 +1,5 @@
+'use client'
+
 import { buildURL } from "@src/utils"
 
 export default function WipeDbButton() {

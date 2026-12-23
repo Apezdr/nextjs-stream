@@ -175,6 +175,16 @@ const nextConfig = {
     }
   },
 
+  // The separate movie and show lists are one page now, /admin/media. Links to
+  // the old addresses (Title matching has some) keep their search: Next adds the
+  // request's query to the destination's.
+  async redirects() {
+    return [
+      { source: '/admin/media/movies', destination: '/admin/media?type=movies', permanent: false },
+      { source: '/admin/media/tv', destination: '/admin/media?type=tv', permanent: false },
+    ]
+  },
+
   // Additional Next.js configurations can be added here
   /* webpack(config) {
     Object.defineProperty(config, 'devtool', {

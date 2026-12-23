@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ArrowPathIcon } from '@heroicons/react/24/outline'
 import SyncMediaPopup from '../SyncMediaPopup'
+import { BUTTON } from '../Library/styles'
 
 /**
  * Trigger for the (kept) SyncMediaPopup. On completion it refreshes the RSC
@@ -18,9 +19,9 @@ export default function SyncButton() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500"
+        className={BUTTON}
       >
-        <ArrowPathIcon className="h-5 w-5" /> Sync with Fileserver
+        <ArrowPathIcon className="h-5 w-5" /> Sync now
       </button>
       {open && (
         <SyncMediaPopup

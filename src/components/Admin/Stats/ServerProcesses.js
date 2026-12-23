@@ -257,10 +257,19 @@ export function ServerProcesses() {
   );
 }
 
+function ProcessesSection({ children }) {
+  return (
+    <section className="px-2" aria-label="Server Processes">
+      <h2 className="mb-2 text-xs font-semibold leading-6 text-gray-400">Server Processes</h2>
+      <div className="w-full space-y-2">{children}</div>
+    </section>
+  );
+}
+
 /**
- * Renders a minimalized view of server processes, showing only running and
- * queued ones (isActiveProcess) as a count per process type. The dashboard's
- * Active Processes card has the titles and progress.
+ * The sidebar's Server Processes: the running and queued ones (isActiveProcess)
+ * as a count per process type, and nothing at all while none is. The
+ * dashboard's Active Processes card has the titles and progress.
  */
 export function MinimalizedServerProcesses() {
   // The same key as the dashboard's header and card, so all three share one poll.
@@ -271,41 +280,25 @@ export function MinimalizedServerProcesses() {
   const hasDataError = Boolean(data && !Array.isArray(data) && data.error);
   const serverProcesses = useMemo(() => normalizeServerProcessesPayload(data), [data]);
 
-  if (error || hasDataError) {
-    return (
-      <div className="w-full px-2 py-2 bg-gray-800 rounded-md mb-4">
-        <div className="text-red-400 text-center text-sm">Failed to load process data.</div>
-      </div>
-    );
-  }
-
-  if (!data) {
-    return (
-      <div className="w-full px-2 py-2 bg-gray-800 rounded-md mb-4">
-        <div className="flex justify-center items-center h-24">
-          <Loading fullscreenClasses={false} />
-        </div>
-      </div>
-    );
-  }
-
-  // Filter out servers that have no active processes. Filtered here as well as
-  // on the server: a processor without ?active=true returns every row.
+  // Only processes that are running or waiting. Filtered here as well as on the
+  // server: a processor without ?active=true returns every row.
   const activeServers = serverProcesses.filter((server) =>
     server.processes && server.processes.some(isActiveProcess)
   );
 
-  // If no servers have active processes, render a simple message
-  if (activeServers.length === 0) {
+  // Nothing running is the usual state, and takes no room in the menu
+  if (!error && !hasDataError && activeServers.length === 0) return null;
+
+  if (error || hasDataError) {
     return (
-      <div className="w-full px-2 py-2 bg-gray-800 rounded-md mb-4 text-gray-400 text-sm text-center">
-        No active processes.
-      </div>
+      <ProcessesSection>
+        <p className="text-sm text-red-400">Failed to load process data.</p>
+      </ProcessesSection>
     );
   }
 
   return (
-    <div className="w-full space-y-2">
+    <ProcessesSection>
       {activeServers.map((server) => {
         // Only running and queued processes; errors and interrupted runs are history
         const activeProcesses = server.processes ? server.processes.filter(isActiveProcess) : [];
@@ -333,7 +326,7 @@ export function MinimalizedServerProcesses() {
           </div>
         );
       })}
-    </div>
+    </ProcessesSection>
   );
 }
 

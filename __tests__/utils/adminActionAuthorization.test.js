@@ -78,6 +78,7 @@ jest.mock('mongodb', () => {
 const settingsActions = require('@src/utils/actions/admin_settings')
 const userActions = require('@src/utils/actions/admin_users')
 const mediaActions = require('@src/utils/admin/flatMediaActions')
+const keepActions = require('@src/lib/adminLibrary/keepActions')
 
 const VALID_ID = '0123456789abcdef01234567'
 
@@ -110,6 +111,7 @@ const exported = (mod) => Object.entries(mod).filter(([, value]) => typeof value
 const throwingActions = [
   ...exported(settingsActions).map(([name, action]) => [name, () => action(settingsForm())]),
   ...exported(userActions).map(([name, action]) => [name, () => action(userChange)]),
+  ...exported(keepActions).map(([name, action]) => [name, () => action(['movie:Heat (1995)'], true)]),
 ]
 // Editor actions run through useActionState, so they return the refusal.
 const editorActions = exported(mediaActions).map(([name, action]) => [
@@ -131,6 +133,7 @@ beforeEach(() => {
 test('finds every admin action it is meant to cover', () => {
   expect(throwingActions.map(([name]) => name).sort()).toEqual(
     expect.arrayContaining([
+      'setKeptAction',
       'updateAutoCaptions',
       'updateAutomaticSync',
       'updateJitServeSettings',

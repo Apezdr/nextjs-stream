@@ -5,7 +5,6 @@ import useSWR from 'swr'
 import { MaterialButton, StatusBadge, MetricCard } from './BaseComponents'
 import { buildURL, fetcher } from '@src/utils'
 import { isActiveProcess } from '@src/utils/processStatus'
-import WipeDbButton from '@src/app/(styled)/admin/WipeDBButton'
 
 // --- Module-level helpers (stable, not recreated on render) ---
 
@@ -123,17 +122,14 @@ const SyncMetricCard = memo(function SyncMetricCard({ lastSyncTime }) {
 })
 
 /**
- * Material Design dashboard header with key metrics and actions.
+ * Material Design dashboard header with key metrics. Syncing is on the Library
+ * page and wiping the database is under Settings.
  * @param {Object} props
- * @param {Function} [props.onSyncClick]   - Sync button click handler
- * @param {Function} [props.onSettingsClick] - Settings button click handler
  * @param {string}   [props.lastSyncTime]  - Last sync timestamp (pre-processed)
  * @param {number}   [props.totalUsers]    - Total user count from parent
  * @param {string}   [props.organizrURL]   - Organizr URL
  */
 const DashboardHeader = ({
-  onSyncClick,
-  onSettingsClick,
   lastSyncTime,
   totalUsers = 0,
   organizrURL,
@@ -214,24 +210,7 @@ const DashboardHeader = ({
         </div>
 
         {/* Quick Actions */}
-        <div className="flex flex-col sm:flex-row items-center space-x-3 space-y-3">
-          <MaterialButton
-            variant="outlined"
-            color="primary"
-            onClick={onSyncClick}
-            startIcon={
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-            }
-          >
-            Sync Media
-          </MaterialButton>
-
-          <div className="scale-90 origin-center">
-            <WipeDbButton />
-          </div>
-
+        <div className="flex items-center">
           {organizrURL && (
             <MaterialButton
               variant="text"
@@ -246,20 +225,6 @@ const DashboardHeader = ({
               Organizr
             </MaterialButton>
           )}
-
-          <MaterialButton
-            variant="text"
-            color="neutral"
-            onClick={onSettingsClick}
-            startIcon={
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-            }
-          >
-            Settings
-          </MaterialButton>
         </div>
       </div>
 

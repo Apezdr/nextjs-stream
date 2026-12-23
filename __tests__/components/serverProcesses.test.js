@@ -124,10 +124,6 @@ describe('EnhancedServerProcesses', () => {
 // shared the active filter, production showed "Active Processes 50" and a
 // Warning status: one library scan plus 49 old error and interrupted rows.
 describe('every consumer counts only running and queued rows', () => {
-  jest.mock('@src/app/(styled)/admin/WipeDBButton', () => ({
-    __esModule: true,
-    default: () => null,
-  }))
   jest.mock('@src/app/loading', () => ({ __esModule: true, default: () => null }))
 
   const { MinimalizedServerProcesses } = require('@components/Admin/Stats/ServerProcesses')
@@ -177,10 +173,10 @@ describe('every consumer counts only running and queued rows', () => {
       .toContain('/api/authenticated/admin/server-processes?active=true')
   })
 
-  it('the sidebar is idle when only history is left', () => {
+  it('the sidebar has no Server Processes section when only history is left', () => {
     swrStates({ processes: history })
-    render(<MinimalizedServerProcesses />)
-    expect(screen.getByText('No active processes.')).toBeInTheDocument()
+    const { container } = render(<MinimalizedServerProcesses />)
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('the header counts the running scan, and old failures do not make the system "Warning"', () => {
