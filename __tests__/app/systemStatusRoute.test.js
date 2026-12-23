@@ -8,10 +8,10 @@
 
 const mockGetStatus = jest.fn()
 jest.mock('@src/utils/getProcessedSystemStatus', () => ({
-  getProcessedSystemStatus: (...args) => mockGetStatus(...args),
+  getSystemStatusFor: (...args) => mockGetStatus(...args),
 }))
 jest.mock('@src/lib/roles/gates', () => ({
-  signedInGate: { route: async () => ({ id: 'user-1' }) },
+  signedInGate: { route: async () => ({ id: 'user-1', role: 'user' }) },
 }))
 jest.mock('next/server', () => ({ connection: async () => {} }))
 
@@ -40,6 +40,8 @@ test('a 200 keeps the route max-age alongside its ETag', async () => {
   expect(res.status).toBe(200)
   expect(res.headers.get('Cache-Control')).toBe('private, must-revalidate, max-age=30')
   expect(res.headers.get('ETag')).toBeTruthy()
+  // The answer depends on who asks: drives are for admins
+  expect(mockGetStatus).toHaveBeenCalledWith({ id: 'user-1', role: 'user' })
 })
 
 test('the error fallback keeps its shorter max-age', async () => {

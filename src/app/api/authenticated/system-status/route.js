@@ -1,4 +1,4 @@
-import { getProcessedSystemStatus } from '@src/utils/getProcessedSystemStatus'
+import { getSystemStatusFor } from '@src/utils/getProcessedSystemStatus'
 import { signedInGate } from '@src/lib/roles/gates'
 // Use shared ETag helpers for consistency across all endpoints
 import { generateETag, hasMatchingETag, createNotModifiedResponse, createCacheHeaders } from '@src/utils/cache/etagHelpers'
@@ -11,12 +11,12 @@ const DEFAULTS = {
 export async function GET(request) {
   await connection();
   // auth
-  const auth = await signedInGate.route()
-  if (auth instanceof Response) return auth
+  const user = await signedInGate.route()
+  if (user instanceof Response) return user
 
   try {
-    // Use the shared helper function to get processed system status
-    const response = await getProcessedSystemStatus()
+    // Drives are in an admin's answer only
+    const response = await getSystemStatusFor(user)
 
     // Generate ETag from response data using shared helper
     const responseString = JSON.stringify(response)

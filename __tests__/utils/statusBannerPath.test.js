@@ -11,6 +11,8 @@
 const fs = require('fs')
 const path = require('path')
 
+let mockFileServerStatus = { status: 'normal' }
+
 jest.mock('@src/utils/config', () => ({
   getAllServers: () => [
     { id: 'default', displayName: 'Living Room NAS', syncEndpoint: 'http://default.test/node' },
@@ -19,14 +21,14 @@ jest.mock('@src/utils/config', () => ({
 }))
 jest.mock('@src/utils/webhookServer', () => ({ getWebhookIdForServer: async () => null }))
 jest.mock('@src/lib/httpHelper', () => ({
-  httpGet: async () => ({ data: { status: 'normal' }, headers: {} }),
+  httpGet: async () => ({ data: mockFileServerStatus, headers: {} }),
 }))
 jest.mock('@src/utils/admin_utils', () => ({
   getLatestSystemStatus: async () => ({}),
-  getSystemStatusMessage: () => 'All systems normal',
+  getSystemStatusMessage: (level) => `Overall: ${level}`,
 }))
 
-const { getProcessedSystemStatus } = require('@src/utils/getProcessedSystemStatus')
+const { getProcessedSystemStatus, getSystemStatusFor } = require('@src/utils/getProcessedSystemStatus')
 
 const ROOT = path.resolve(__dirname, '../..')
 const EXTENSIONS = ['', '.js', '.jsx', '.ts', '.tsx', '/index.js', '/index.ts']
@@ -82,6 +84,27 @@ test("shows members the neutral server label, never the operator's display name"
     const { servers } = await getProcessedSystemStatus()
 
     expect(servers.map((server) => server.serverName)).toEqual(['Default', 'Server 2'])
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('a drive running out of room reaches admins only', async () => {
+  mockFileServerStatus = {
+    status: 'critical',
+    message: 'System resources are critically constrained. Drive /media/big is at 98.9% capacity with 442.3 GB free.',
+    metrics: { cpu: { usage: '5.0' }, memory: { usage: '40.0' }, disk: { drives: [{ mount: '/media/big' }] } },
+  }
+  // Past the cached answer of the test above
+  jest.useFakeTimers({ now: Date.now() + 60_000 })
+  try {
+    const admin = await getSystemStatusFor({ role: 'admin' })
+    const member = await getSystemStatusFor({ role: 'user' })
+
+    expect(admin.overall).toMatchObject({ level: 'critical', message: 'Overall: critical' })
+    expect(admin.servers[0].metrics.disk.drives).toHaveLength(1)
+    expect(member.overall).toMatchObject({ level: 'normal', message: 'Overall: normal' })
+    expect(JSON.stringify(member)).not.toContain('/media/big')
   } finally {
     jest.useRealTimers()
   }
