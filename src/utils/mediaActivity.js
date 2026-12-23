@@ -374,9 +374,7 @@ export async function getActiveMediaSessions(request) {
   const normalizedVideoIds = [...new Set(entries.map((entry) => entry.normalizedVideoId).filter(Boolean))]
 
   const [users, mediaMaps] = await Promise.all([
-    userIds.length > 0
-      ? userQueries.find({ _id: { $in: userIds } }, { name: 1, email: 1 })
-      : Promise.resolve([]),
+    userQueries.findByIds(userIds, { name: 1, email: 1 }),
     getMediaMaps(videoIds, normalizedVideoIds),
   ])
 

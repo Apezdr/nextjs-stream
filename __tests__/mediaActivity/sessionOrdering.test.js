@@ -26,7 +26,7 @@ jest.mock('@src/lib/mongodb', () => ({
 }))
 
 jest.mock('@src/lib/userQueries', () => ({
-  userQueries: { find: jest.fn().mockResolvedValue([]) },
+  userQueries: { findByIds: jest.fn().mockResolvedValue([]) },
 }))
 
 jest.mock('@src/utils/webhookServer', () => ({
@@ -102,4 +102,14 @@ describe('media activity session ordering', () => {
       secondSession._id,
     ])
   })
+})
+test('names each viewer, whose id on a live session is text', async () => {
+  const { userQueries } = require('@src/lib/userQueries')
+  mockPresenceEntries = [firstSession, secondSession]
+  userQueries.findByIds.mockResolvedValueOnce([{ _id: 'user-1', name: 'Ada' }])
+
+  const { sessions } = await getActiveMediaSessions(request)
+
+  expect(userQueries.findByIds).toHaveBeenLastCalledWith(['user-1', 'user-2'], { name: 1, email: 1 })
+  expect(sessions.map((session) => session.userName)).toEqual(['Ada', 'Unknown User'])
 })

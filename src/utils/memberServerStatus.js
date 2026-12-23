@@ -3,8 +3,8 @@
  *
  * A file server reports one level for its CPU, its memory and its drives
  * together, and does not say which of them raised it. A drive that is short of
- * room is always named in the message, though ("Drive /data is at 98.9%
- * capacity with 475.1 GB free."), so a message that names none is about load
+ * room is always named in the message, though ("Drive /data is at 96.0%
+ * capacity with 400.0 GB free."), so a message that names none is about load
  * and stays as it is. For one that does, the level is worked out again from
  * CPU and memory alone. Pure.
  */

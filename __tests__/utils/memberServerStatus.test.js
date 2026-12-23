@@ -8,11 +8,11 @@
 import { memberServerStatus } from '@src/utils/memberServerStatus'
 
 const DRIVE_TEXT =
-  'System resources are critically constrained. User experience will be degraded. The Disk utilization is at 71.2%. Drive /media/big is at 98.9% capacity with 442.3 GB free.'
+  'System resources are critically constrained. User experience will be degraded. The Disk utilization is at 70.0%. Drive /media/big is at 96.0% capacity with 400.0 GB free.'
 const metrics = (cpu, memory) => ({
   cpu: { usage: String(cpu) },
   memory: { usage: String(memory) },
-  disk: { drives: [{ mount: '/media/big', use: '98.9%' }] },
+  disk: { drives: [{ mount: '/media/big', use: '96.0%' }] },
 })
 const lowDrive = {
   serverId: 'default', serverName: 'Default', level: 'critical', status: 'critical', message: DRIVE_TEXT, metrics: metrics(12, 50),

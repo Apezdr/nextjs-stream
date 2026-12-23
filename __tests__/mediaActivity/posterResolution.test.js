@@ -38,7 +38,7 @@ jest.mock('@src/lib/mongodb', () => ({
 }))
 
 jest.mock('@src/lib/userQueries', () => ({
-  userQueries: { find: jest.fn().mockResolvedValue([]) },
+  userQueries: { findByIds: jest.fn().mockResolvedValue([]) },
 }))
 
 jest.mock('@src/utils/webhookServer', () => ({

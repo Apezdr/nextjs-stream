@@ -30,13 +30,27 @@ export const daysOfRoom = (freeBytes: number, perDayBytes: number): number | nul
 
 interface StatusServer {
   serverId?: string
-  metrics?: { disk?: { drives?: Array<{ size?: string; available?: string }> } }
+  metrics?: { disk?: { drives?: Array<{ type?: string; size?: string; available?: string }> } }
 }
+
+interface Drive {
+  freeBytes: number
+  totalBytes: number
+  isPool: boolean
+}
+
+/** Several drives shown as one: its free space is the sum of theirs, one of which can be full. */
+const POOL_TYPE = /mergerfs|unionfs|mhddfs/i
+
+/** A real drive before a pool, then the larger one. */
+const isLikelierMediaDrive = (a: Drive, b: Drive): boolean =>
+  a.isPool === b.isPool ? a.totalBytes > b.totalBytes : b.isPool
 
 /**
  * The room on the server that runs out first. A server's media drive is taken
- * to be its largest: a file server reports its drives but not which of them
- * holds the media.
+ * to be its largest real one: a file server reports its drives but not which of
+ * them holds the media, and reports pools beside the drives they are made of. A
+ * pool counts only on a server that reports nothing else.
  *
  * @param servers - `servers` of the processed system status
  * @param perDayByServer - New media a day, by server id
@@ -45,16 +59,18 @@ export function findRoom(servers: StatusServer[] | null | undefined, perDayBySer
   let tightest: Room | null = null
   for (const server of servers ?? []) {
     if (!server.serverId) continue
-    let drive: { freeBytes: number; totalBytes: number } | null = null
-    for (const { size, available } of server.metrics?.disk?.drives ?? []) {
+    let drive: Drive | null = null
+    for (const { type, size, available } of server.metrics?.disk?.drives ?? []) {
       const totalBytes = parseSize(size)
       const freeBytes = parseSize(available)
       if (totalBytes === null || freeBytes === null) continue
-      if (!drive || totalBytes > drive.totalBytes) drive = { freeBytes, totalBytes }
+      const candidate: Drive = { freeBytes, totalBytes, isPool: POOL_TYPE.test(type ?? '') }
+      if (!drive || isLikelierMediaDrive(candidate, drive)) drive = candidate
     }
     if (!drive) continue
     const perDayBytes = perDayByServer[server.serverId] ?? 0
-    const room: Room = { serverId: server.serverId, ...drive, perDayBytes, days: daysOfRoom(drive.freeBytes, perDayBytes) }
+    const { freeBytes, totalBytes } = drive
+    const room: Room = { serverId: server.serverId, freeBytes, totalBytes, perDayBytes, days: daysOfRoom(freeBytes, perDayBytes) }
     if (!tightest || runsOutFirst(room, tightest)) tightest = room
   }
   return tightest

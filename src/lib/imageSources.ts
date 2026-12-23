@@ -18,9 +18,10 @@ import { getAllServers } from '@src/utils/config'
  * - the origins an operator lists in REMOTE_PATTERNS
  *
  * Anything else answers 400, as Next does for a source outside remotePatterns.
- * The built-in optimizer still applies its own checks after this one
- * (https-only remotePatterns, no private IPs); imgproxy applies none, which is
- * why the host check can't be left to Next.
+ * The built-in optimizer still applies one check of its own after this one
+ * (https-only remotePatterns). Neither optimizer refuses a source on the
+ * private network, since a file server is often on one, so this check is all
+ * that keeps them off the rest of that network.
  */
 
 interface SourceRule {

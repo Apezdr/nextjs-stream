@@ -125,3 +125,11 @@ describe('proxy /_next/image source check', () => {
     })
   })
 })
+
+test('a redirect cannot lead the built-in optimizer past the source check', () => {
+  // The optimizer may fetch private addresses (a file server at home), and Next
+  // checks no pattern on a redirect's target, so it must follow none
+  const { images } = require('../../next.config.js')
+  expect(images.dangerouslyAllowLocalIP).toBe(true)
+  expect(images.maximumRedirects).toBe(0)
+})
