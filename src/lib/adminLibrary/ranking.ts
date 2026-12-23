@@ -79,6 +79,7 @@ export function suggestRemovals(titles: LibraryTitle[], serverId: string | null,
   const notSuggested: Record<Protection, number> = { kept: 0, new: 0, watched: 0, watchlist: 0 }
   const ranked: Array<Suggestion & { rank: number }> = []
   for (const title of titles) {
+    if (title.deleted) continue
     const freesBytes = serverId === null ? title.bytes : (title.bytesByServer[serverId] ?? 0)
     if (freesBytes <= 0) continue
     const why = protectedBecause(title, now)

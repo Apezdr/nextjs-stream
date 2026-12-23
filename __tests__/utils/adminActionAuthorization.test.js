@@ -49,6 +49,12 @@ const mockRevalidatePath = jest.fn()
 jest.mock('next/cache', () => ({ revalidatePath: (...args) => mockRevalidatePath(...args) }))
 jest.mock('@src/utils/jit/serveSettings', () => ({ invalidateCachedJitServeSettings: jest.fn() }))
 jest.mock('@src/utils/jit/health', () => ({ invalidateTranscoderHealthCache: jest.fn() }))
+// Radarr and Sonarr: no delete may be asked of them
+const mockRemoval = { checkRemovals: jest.fn(), removeTitle: jest.fn() }
+jest.mock('@src/lib/adminLibrary/removal', () => ({
+  checkRemovals: (...args) => mockRemoval.checkRemovals(...args),
+  removeTitle: (...args) => mockRemoval.removeTitle(...args),
+}))
 jest.mock('@src/utils/flatDatabaseUtils', () => ({ generateNormalizedVideoId: jest.fn() }))
 // The delete actions also forget the sync's record (tested in flatMediaActionsSyncGates)
 jest.mock('@src/utils/sync/run/appliedPayloads', () => ({ forgetAppliedPayloads: jest.fn(async () => {}) }))
@@ -79,6 +85,7 @@ const settingsActions = require('@src/utils/actions/admin_settings')
 const userActions = require('@src/utils/actions/admin_users')
 const mediaActions = require('@src/utils/admin/flatMediaActions')
 const keepActions = require('@src/lib/adminLibrary/keepActions')
+const removalActions = require('@src/lib/adminLibrary/removalActions')
 
 const VALID_ID = '0123456789abcdef01234567'
 
@@ -112,6 +119,8 @@ const throwingActions = [
   ...exported(settingsActions).map(([name, action]) => [name, () => action(settingsForm())]),
   ...exported(userActions).map(([name, action]) => [name, () => action(userChange)]),
   ...exported(keepActions).map(([name, action]) => [name, () => action(['movie:Heat (1995)'], true)]),
+  ['checkRemovalsAction', () => removalActions.checkRemovalsAction(['movie:Heat (1995)'])],
+  ['deleteTitleAction', () => removalActions.deleteTitleAction('movie:Heat (1995)')],
 ]
 // Editor actions run through useActionState, so they return the refusal.
 const editorActions = exported(mediaActions).map(([name, action]) => [
@@ -124,6 +133,7 @@ function expectNothingWritten() {
   expect(mockUpdateById).not.toHaveBeenCalled()
   for (const write of Object.values(mockSettingsWrites)) expect(write).not.toHaveBeenCalled()
   expect(mockRevalidatePath).not.toHaveBeenCalled()
+  for (const call of Object.values(mockRemoval)) expect(call).not.toHaveBeenCalled()
 }
 
 beforeEach(() => {
@@ -131,6 +141,8 @@ beforeEach(() => {
 })
 
 test('finds every admin action it is meant to cover', () => {
+  // Listed by hand above, since each takes its own input: a new one must be added there
+  expect(exported(removalActions).map(([name]) => name).sort()).toEqual(['checkRemovalsAction', 'deleteTitleAction'])
   expect(throwingActions.map(([name]) => name).sort()).toEqual(
     expect.arrayContaining([
       'setKeptAction',

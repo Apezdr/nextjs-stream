@@ -6,13 +6,20 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 
 const mockSetKept = jest.fn()
 jest.mock('@src/lib/adminLibrary/keepActions', () => ({ setKeptAction: (...args) => mockSetKept(...args) }))
+const mockCheckRemovals = jest.fn()
+const mockDeleteTitle = jest.fn()
+jest.mock('@src/lib/adminLibrary/removalActions', () => ({
+  checkRemovalsAction: (...args) => mockCheckRemovals(...args),
+  deleteTitleAction: (...args) => mockDeleteTitle(...args),
+}))
 jest.mock('next/image', () => ({ __esModule: true, default: () => null }))
 
 const mockPush = jest.fn()
+const mockRefresh = jest.fn()
 let mockPath = '/admin'
 let mockQuery = ''
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: mockPush }),
+  useRouter: () => ({ push: mockPush, refresh: mockRefresh }),
   usePathname: () => mockPath,
   useSearchParams: () => new URLSearchParams(mockQuery),
 }))
@@ -98,6 +105,92 @@ describe('Free up space', () => {
     expect(mockSetKept).toHaveBeenCalledWith(['movie:One', 'movie:Two'], true)
     expect(screen.getByText('That could not be saved. Try again.')).toBeInTheDocument()
     expect(screen.getAllByRole('checkbox')).toHaveLength(3)
+  })
+
+  describe('Delete', () => {
+    const cleared = (name, gb, over = {}) => ({ key: `movie:${name}`, title: name, bytes: gb * GIB, problem: null, recycles: false, ...over })
+    const dialog = () => screen.getByRole('dialog')
+    const button = (name) => within(dialog()).getByRole('button', { name })
+
+    /** Ticks titles and opens the dialog on them. */
+    async function open(names, checks) {
+      mockCheckRemovals.mockReset().mockResolvedValue(checks)
+      mockDeleteTitle.mockReset().mockResolvedValue({ status: 'deleted', bytes: 1 })
+      mockRefresh.mockReset()
+      render(<SpaceTab {...props} />)
+      for (const name of names) await click(screen.getByRole('checkbox', { name: `Tick ${name}` }))
+      await click(screen.getByRole('button', { name: 'Delete…' }))
+    }
+
+    test('shows what goes and what can’t, and deletes nothing on Cancel', async () => {
+      await open(['One', 'Two'], [cleared('One', 300), cleared('Two', 250, { problem: 'It is on a watchlist.' })])
+      expect(mockCheckRemovals).toHaveBeenCalledWith(['movie:One', 'movie:Two'])
+      expect(within(dialog()).getByRole('heading', { name: 'Delete One?' })).toBeInTheDocument()
+      expect(within(dialog()).getByText('This frees 300 GB. Their files are deleted from the server for good: it can’t be undone.')).toBeInTheDocument()
+      expect(within(dialog()).getByText('It is on a watchlist.')).toBeInTheDocument()
+      expect(button('Cancel')).toHaveFocus()
+
+      await click(button('Cancel'))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(mockDeleteTitle).not.toHaveBeenCalled()
+      expect(isTicked('One')).toBe(true)
+    })
+
+    test('deletes only the ones that can go, and takes only the deleted ones off the list', async () => {
+      await open(['One', 'Two', 'Three'], [cleared('One', 300), cleared('Two', 250), cleared('Three', 100, { problem: 'You keep it.' })])
+      mockDeleteTitle
+        .mockResolvedValueOnce({ status: 'deleted', bytes: 300 * GIB })
+        .mockResolvedValueOnce({ status: 'unconfirmed', problem: 'Its folder is still there.' })
+      await click(button('Delete 2 titles'))
+      expect(mockDeleteTitle.mock.calls).toEqual([['movie:One'], ['movie:Two']])
+      expect(within(dialog()).getByRole('heading', { name: 'Deleted 1 title, 300 GB' })).toBeInTheDocument()
+      expect(within(dialog()).getByText('Its folder is still there.')).toBeInTheDocument()
+
+      await click(button('Close'))
+      expect(screen.queryByRole('checkbox', { name: 'Tick One' })).not.toBeInTheDocument()
+      expect(isTicked('Two')).toBe(true)
+      expect(mockRefresh).toHaveBeenCalledTimes(1)
+    })
+
+    test('can’t be closed while a title is being deleted, and stops after it when asked', async () => {
+      await open(['One', 'Two'], [cleared('One', 300), cleared('Two', 250)])
+      let finish
+      mockDeleteTitle.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+      await click(button('Delete 2 titles'))
+      await act(async () => fireEvent.keyDown(dialog(), { key: 'Escape' }))
+      expect(within(dialog()).getByText('Deleting…')).toBeInTheDocument()
+
+      await click(button('Stop after this one'))
+      await act(async () => finish({ status: 'deleted', bytes: 300 * GIB }))
+      expect(mockDeleteTitle).toHaveBeenCalledTimes(1)
+      expect(within(dialog()).getByText('The library stops listing them at its next sync. 1 title not started.')).toBeInTheDocument()
+    })
+
+    test('an answer that never comes ends it, without a claim either way', async () => {
+      await open(['One', 'Two'], [cleared('One', 300), cleared('Two', 250)])
+      mockDeleteTitle.mockRejectedValue(new Error('offline'))
+      await click(button('Delete 2 titles'))
+      expect(mockDeleteTitle).toHaveBeenCalledTimes(1)
+      expect(within(dialog()).getByRole('heading', { name: 'It isn’t known what was deleted' })).toBeInTheDocument()
+    })
+
+    test('does not promise space that a recycling bin still holds', async () => {
+      await open(['One'], [cleared('One', 300, { recycles: true })])
+      expect(within(dialog()).getByText(/^Their files move to the recycling bin/)).toBeInTheDocument()
+      expect(within(dialog()).queryByText(/can’t be undone/)).not.toBeInTheDocument()
+    })
+
+    test('offers no delete when nothing can go, or the check fails', async () => {
+      await open(['One'], [cleared('One', 300, { problem: 'Radarr isn’t set up on this server.' })])
+      expect(within(dialog()).getByRole('heading', { name: 'None of these can be deleted' })).toBeInTheDocument()
+      expect(within(dialog()).queryByRole('button', { name: /^Delete/ })).not.toBeInTheDocument()
+      await click(button('Close'))
+
+      mockCheckRemovals.mockRejectedValue(new Error('offline'))
+      await click(screen.getByRole('button', { name: 'Delete…' }))
+      expect(within(dialog()).getByRole('heading', { name: 'That could not be checked' })).toBeInTheDocument()
+      expect(within(dialog()).queryByRole('button', { name: /^Delete/ })).not.toBeInTheDocument()
+    })
   })
 
   test('works without a known drive, and with nothing to suggest', () => {

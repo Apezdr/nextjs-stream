@@ -113,3 +113,19 @@ test('a row with no date or no title is left out', () => {
   ]
   expect(watchesByTitle(rows, new Map([['v1', 'movie:A']])).size).toBe(0)
 })
+
+test('a title whose files were deleted here says so until a sync drops it', async () => {
+  Object.assign(mockDocs, {
+    FlatMovies: [
+      { _id: 'm1', title: 'Heat', originalTitle: 'Heat (1995)', videoURL: 'https://f.test/a.mp4', metadata: { id: 949 } },
+      { _id: 'm2', title: 'Other', originalTitle: 'Other', videoURL: 'https://f.test/b.mp4' },
+    ],
+    FlatTVShows: [], WatchHistory: [], Watchlist: [], LibraryKeeps: [], episodeGroups: [], watchedEpisodes: [],
+    ArrRequests: [{ detail: { libraryId: 'm1' } }],
+  })
+  const [heat, other] = await listLibraryTitles()
+  mockDocs.ArrRequests = []
+  expect(heat).toMatchObject({ deleted: true, tmdbId: 949 })
+  expect(heat.notes[0]).toBe('Files deleted: it leaves the library at the next sync')
+  expect(other).toMatchObject({ deleted: false, tmdbId: null })
+})

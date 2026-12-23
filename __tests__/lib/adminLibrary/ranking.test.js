@@ -22,6 +22,7 @@ const title = (over = {}) => ({
   viewers: 0,
   onWatchlist: false,
   kept: false,
+  deleted: false,
   rating: 6.5,
   votes: 1000,
   notes: [],
@@ -91,4 +92,10 @@ describe('the order', () => {
     // No server reported a drive: everything counts
     expect(suggestRemovals([split, elsewhere], null, NOW).suggestions).toHaveLength(2)
   })
+})
+
+test('a title whose files were just deleted is not suggested again before the sync drops it', () => {
+  const { suggestions, notSuggested } = suggestRemovals([title({ deleted: true }), title({ originalTitle: 'B' })], 'default', NOW)
+  expect(suggestions.map((suggestion) => suggestion.title.key)).toEqual(['movie:B'])
+  expect(notSuggested).toEqual({ kept: 0, new: 0, watched: 0, watchlist: 0 })
 })

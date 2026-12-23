@@ -249,6 +249,25 @@ export async function updateSeries(config: ArrConfig, seriesId: number, changes:
   return putSeries(config, await getSeries(config, seriesId), changes)
 }
 
+/** Every series Sonarr has, read now rather than from the shared index. */
+export async function listSeries(config: ArrConfig): Promise<Series[]> {
+  const series = await arrRequest<unknown>(config, 'GET', '/api/v3/series')
+  if (!Array.isArray(series)) throw new ArrError('invalid_response')
+  return asRecords(series).filter(hasId)
+}
+
+/**
+ * Removes a series from Sonarr and has it delete the show's whole folder. The
+ * exclusion stops an import list from adding the show back; adding it by hand,
+ * or by a request, still works.
+ */
+export async function deleteSeries(config: ArrConfig, seriesId: number) {
+  await arrRequest(config, 'DELETE', `/api/v3/series/${seriesId}`, {
+    params: { deleteFiles: true, addImportListExclusion: true },
+  })
+  forgetSeries(config)
+}
+
 export interface EpisodeSummary {
   id: number
   seasonNumber: number
