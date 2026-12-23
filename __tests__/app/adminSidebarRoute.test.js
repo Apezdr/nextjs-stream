@@ -11,7 +11,7 @@ jest.mock('@src/lib/mongodb', () => ({ __esModule: true, default: Promise.resolv
 jest.mock('@src/lib/logger', () => ({ createLogger: () => ({ error: jest.fn() }) }))
 
 const mockLive = jest.fn()
-const mockUsers = { find: jest.fn(), count: jest.fn(), toUserId: (id) => `oid:${id}` }
+const mockUsers = { findByIds: jest.fn(), count: jest.fn() }
 const mockTitles = jest.fn()
 const mockRequests = jest.fn()
 const mockRoom = jest.fn()
@@ -27,7 +27,7 @@ const read = async () => (await GET()).json()
 beforeEach(() => {
   mockGate.mockReset().mockResolvedValue({ id: 'admin', role: 'admin' })
   mockLive.mockReset().mockResolvedValue([])
-  mockUsers.find.mockReset().mockResolvedValue([])
+  mockUsers.findByIds.mockReset().mockResolvedValue([])
   mockUsers.count.mockReset().mockResolvedValue(0)
   mockTitles.mockReset().mockResolvedValue(new Map())
   mockRequests.mockReset().mockResolvedValue(0)
@@ -48,7 +48,7 @@ test('one line per person, from the first of their ranked sessions', async () =>
     { userId: 'a', normalizedVideoId: 'v2', state: 'paused' },
     { userId: 'c', normalizedVideoId: null, state: 'playing' },
   ])
-  mockUsers.find.mockResolvedValue([{ _id: 'a', name: 'Ada' }, { _id: 'b', email: 'b@example.invalid' }])
+  mockUsers.findByIds.mockResolvedValue([{ _id: 'a', name: 'Ada' }, { _id: 'b', email: 'b@example.invalid' }])
   mockTitles.mockResolvedValue(
     new Map([
       ['v1', { kind: 'movie', title: 'Heat' }],
@@ -60,8 +60,7 @@ test('one line per person, from the first of their ranked sessions', async () =>
     { userId: 'b', name: 'b@example.invalid', title: 'Dark S1 E4', paused: true },
     { userId: 'c', name: 'Unknown user', title: 'A title not in the library', paused: false },
   ])
-  // The users are stored under ObjectIds: ids as text would match nobody
-  expect(mockUsers.find.mock.calls[0][0]).toEqual({ _id: { $in: ['oid:a', 'oid:b', 'oid:c'] } })
+  expect(mockUsers.findByIds.mock.calls[0][0]).toEqual(['a', 'b', 'c'])
   expect(mockTitles).toHaveBeenCalledWith(['v1', 'v2'])
 })
 

@@ -23,7 +23,7 @@ async function lookupViewers(ids) {
   if (ids.length === 0) return new Map()
   const sessions = await findLiveSessions({ normalizedVideoIds: ids })
   const userIds = [...new Set(sessions.map((s) => s.userId))]
-  const users = userIds.length ? await userQueries.find({ _id: { $in: userIds } }, { name: 1, email: 1 }) : []
+  const users = await userQueries.findByIds(userIds, { name: 1, email: 1 })
   const names = new Map(users.map((u) => [String(u._id), u.name || u.email || 'Unknown user']))
   const nowMs = Date.now()
   const viewers = new Map()

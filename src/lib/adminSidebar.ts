@@ -48,7 +48,7 @@ async function whoIsWatching(): Promise<Watching[]> {
   const db = (await clientPromise).db('Media')
   const [titles, users] = await Promise.all([
     lookupTitles(db, sessions.map((session) => session.normalizedVideoId).filter(Boolean)),
-    userQueries.find({ _id: { $in: [...sessionByUser.keys()].map(userQueries.toUserId) } }, { name: 1, email: 1 }),
+    userQueries.findByIds([...sessionByUser.keys()], { name: 1, email: 1 }),
   ])
   const names = new Map(users.map((user: any) => [String(user._id), user.name || user.email]))
   return sessions.map((session) => ({

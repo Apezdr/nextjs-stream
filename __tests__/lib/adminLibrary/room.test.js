@@ -7,8 +7,8 @@ const GIB = 1024 ** 3
 const server = (serverId, ...drives) => ({ serverId, metrics: { disk: { drives } } })
 
 test('reads the sizes a file server sends', () => {
-  expect(parseSize('442.31 GB')).toBeCloseTo(442.31 * GIB)
-  expect(parseSize('39.1 TB')).toBeCloseTo(39.1 * 1024 * GIB)
+  expect(parseSize('250.25 GB')).toBeCloseTo(250.25 * GIB)
+  expect(parseSize('12.5 TB')).toBeCloseTo(12.5 * 1024 * GIB)
   expect(parseSize('0 B')).toBe(0)
   for (const bad of [null, undefined, 12, '', 'lots', '12 parsecs']) expect(parseSize(bad)).toBeNull()
 })
@@ -19,6 +19,17 @@ test('takes a server’s largest drive as its media drive', () => {
     { default: 100 * GIB }
   )
   expect(room).toEqual({ serverId: 'default', freeBytes: 700 * GIB, totalBytes: 40 * 1024 * GIB, perDayBytes: 100 * GIB, days: 7 })
+})
+
+test('a pool never stands in for the drive under it, however large it looks', () => {
+  const drive = { type: 'ext4', mount: '/media', size: '20 TB', available: '500 GB' }
+  const mediaPool = { type: 'fuse.mergerfs', mount: '/media/movies', size: '22 TB', available: '900 GB' }
+  const otherPool = { type: 'fuse.mergerfs', mount: '/cache', size: '24 TB', available: '3 TB' }
+  for (const drives of [[drive, mediaPool, otherPool], [otherPool, mediaPool, drive]]) {
+    expect(findRoom([server('default', ...drives)], { default: 100 * GIB })).toMatchObject({ days: 5, freeBytes: 500 * GIB })
+  }
+  // Nothing but pools reported: the largest of them is the best there is
+  expect(findRoom([server('default', mediaPool)], {}).freeBytes).toBe(900 * GIB)
 })
 
 test('picks the server that runs out first', () => {

@@ -3,6 +3,14 @@
 // validation. See src/utils/imageQualities.js.
 const { IMAGE_QUALITIES } = require('./src/utils/imageQualities')
 
+// The dev server refuses its assets to a page on another host. Behind a local
+// proxy that host is the site's own address (.env.local). Dev only: a build
+// writes this config into the image, where nobody's address belongs.
+const devOrigins = () => {
+  const site = process.env.NEXT_PUBLIC_BASE_URL
+  return process.env.NODE_ENV === 'development' && URL.canParse(site) ? [new URL(site).hostname] : []
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -107,7 +115,7 @@ const nextConfig = {
   //esmExternals: false,
   // ESLint Configuration
   pageExtensions: ['ts', 'tsx', 'js', 'jsx', 'md', 'mdx'],
-  allowedDevOrigins: ['localhost', 'cinema-local.adamdrumm.com'],
+  allowedDevOrigins: devOrigins(),
   images: {
     formats: ['image/avif', 'image/webp'],
     minimumCacheTTL: 259200,
@@ -127,6 +135,13 @@ const nextConfig = {
       port: '',
       pathname: '/**',
     }],
+    // A file server on the home network, or whose name resolves to a home
+    // address there (split DNS), is a normal setup, and Next refuses both by
+    // default. src/lib/imageSources.ts already keeps the optimizer to the
+    // configured servers and a few fixed hosts, the same rule imgproxy runs
+    // under. A redirect would step around that rule, so none is followed.
+    dangerouslyAllowLocalIP: true,
+    maximumRedirects: 0,
     qualities: IMAGE_QUALITIES,
   },
   // Every OpenTelemetry package src/instrumentation.ts loads stays a runtime

@@ -41,7 +41,7 @@ function Tab({ href, current, children }) {
     <Link
       href={href}
       aria-current={current ? 'page' : undefined}
-      className={`-mb-px inline-flex min-h-12 shrink-0 items-center gap-2 border-b-2 text-sm font-semibold ${FOCUS} ${
+      className={`inline-flex min-h-12 shrink-0 items-center gap-2 border-b-2 text-sm font-semibold ${FOCUS} ${
         current ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500 hover:text-gray-700'
       }`}
     >
@@ -194,7 +194,7 @@ async function LibraryPage({ searchParams }) {
         </div>
       </div>
 
-      <nav aria-label="Library" className="flex gap-7 overflow-x-auto border-b border-gray-200">
+      <nav aria-label="Library" className="flex gap-7 overflow-x-auto shadow-[inset_0_-1px_0] shadow-gray-200">
         <Tab href={viewHref(readView({}))} current={view.tab === 'titles'}>
           All titles
         </Tab>

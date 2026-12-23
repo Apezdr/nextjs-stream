@@ -92,7 +92,7 @@ test("shows members the neutral server label, never the operator's display name"
 test('a drive running out of room reaches admins only', async () => {
   mockFileServerStatus = {
     status: 'critical',
-    message: 'System resources are critically constrained. Drive /media/big is at 98.9% capacity with 442.3 GB free.',
+    message: 'System resources are critically constrained. Drive /media/big is at 96.0% capacity with 400.0 GB free.',
     metrics: { cpu: { usage: '5.0' }, memory: { usage: '40.0' }, disk: { drives: [{ mount: '/media/big' }] } },
   }
   // Past the cached answer of the test above

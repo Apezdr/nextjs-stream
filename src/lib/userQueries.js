@@ -174,6 +174,22 @@ export const userQueries = {
   },
 
   /**
+   * Find users by their ids, in any format. Ids that came through JSON or a live
+   * session are text, and text in a hand-written `$in` matches no user.
+   *
+   * @param {Array<string|ObjectId>} userIds
+   * @param {Object} [projection={}] - MongoDB projection object
+   * @returns {Promise<Array>} The users found, in no particular order
+   *
+   * @example
+   * const viewers = await userQueries.findByIds(sessions.map((s) => s.userId), { name: 1 })
+   */
+  findByIds: async (userIds, projection = {}) => {
+    const ids = userIds.map(normalizeUserId).filter(Boolean)
+    return ids.length ? userQueries.find({ _id: { $in: ids } }, projection) : []
+  },
+
+  /**
    * Update user by ID
    * 
    * @param {string|ObjectId} userId - User ID
