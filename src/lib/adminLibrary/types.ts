@@ -38,7 +38,7 @@ export interface LibraryTitle {
   onWatchlist: boolean
   /** An admin chose to keep it: never suggested for removal. */
   kept: boolean
-  /** Its files were deleted from this page; the next sync drops it from the library. */
+  /** Its files were deleted from this page, or are being deleted; a sync then drops it from the library. */
   deleted: boolean
   rating: number | null
   votes: number | null

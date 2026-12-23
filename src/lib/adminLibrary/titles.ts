@@ -17,12 +17,6 @@ import { libraryKey, type LibraryKind, type LibraryTitle } from './types'
 import { watchesByTitle, type WatchRow } from './watches'
 
 const HOUR_MS = 60 * 60 * 1000
-/**
- * How long a title deleted here reads as deleted while the library still lists
- * it. A sync drops it long before; one still listed a day later has files on
- * another server.
- */
-const DELETED_FOR_MS = 24 * HOUR_MS
 /** Files with no known server: counted in a title's size, never as room on a drive. */
 const NO_SERVER = ''
 
@@ -181,7 +175,7 @@ export async function listLibraryTitles(): Promise<LibraryTitle[]> {
       .find({}, { projection: { _id: 0, mediaType: 1, tmdbId: 1, libraryMediaId: 1 } })
       .toArray(),
     listKeptKeys(),
-    deletedLibraryIds(new Date(Date.now() - DELETED_FOR_MS)),
+    deletedLibraryIds(),
   ])
 
   // Only the episodes someone watched are needed to name the rows' titles
@@ -226,7 +220,7 @@ export async function listLibraryTitles(): Promise<LibraryTitle[]> {
   }
 
   const deletedNote = (doc: FlatTitle): string[] =>
-    deleted.has(String(doc._id)) ? ['Files deleted: it leaves the library at the next sync'] : []
+    deleted.has(String(doc._id)) ? ['Deleted: it leaves the library once its files are gone and a sync has run'] : []
 
   const movieTitles = movies.map((movie): LibraryTitle => {
     const bytes = movie.size ?? 0

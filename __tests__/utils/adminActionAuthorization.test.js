@@ -50,10 +50,11 @@ jest.mock('next/cache', () => ({ revalidatePath: (...args) => mockRevalidatePath
 jest.mock('@src/utils/jit/serveSettings', () => ({ invalidateCachedJitServeSettings: jest.fn() }))
 jest.mock('@src/utils/jit/health', () => ({ invalidateTranscoderHealthCache: jest.fn() }))
 // Radarr and Sonarr: no delete may be asked of them
-const mockRemoval = { checkRemovals: jest.fn(), removeTitle: jest.fn() }
+const mockRemoval = { checkRemovals: jest.fn(), removeTitle: jest.fn(), watchTitle: jest.fn() }
 jest.mock('@src/lib/adminLibrary/removal', () => ({
   checkRemovals: (...args) => mockRemoval.checkRemovals(...args),
   removeTitle: (...args) => mockRemoval.removeTitle(...args),
+  watchTitle: (...args) => mockRemoval.watchTitle(...args),
 }))
 jest.mock('@src/utils/flatDatabaseUtils', () => ({ generateNormalizedVideoId: jest.fn() }))
 // The delete actions also forget the sync's record (tested in flatMediaActionsSyncGates)
@@ -120,6 +121,7 @@ const throwingActions = [
   ...exported(userActions).map(([name, action]) => [name, () => action(userChange)]),
   ...exported(keepActions).map(([name, action]) => [name, () => action(['movie:Heat (1995)'], true)]),
   ['checkRemovalsAction', () => removalActions.checkRemovalsAction(['movie:Heat (1995)'])],
+  ['watchTitleAction', () => removalActions.watchTitleAction('movie:Heat (1995)')],
   ['deleteTitleAction', () => removalActions.deleteTitleAction('movie:Heat (1995)')],
 ]
 // Editor actions run through useActionState, so they return the refusal.
@@ -142,7 +144,7 @@ beforeEach(() => {
 
 test('finds every admin action it is meant to cover', () => {
   // Listed by hand above, since each takes its own input: a new one must be added there
-  expect(exported(removalActions).map(([name]) => name).sort()).toEqual(['checkRemovalsAction', 'deleteTitleAction'])
+  expect(exported(removalActions).map(([name]) => name).sort()).toEqual(['checkRemovalsAction', 'deleteTitleAction', 'watchTitleAction'])
   expect(throwingActions.map(([name]) => name).sort()).toEqual(
     expect.arrayContaining([
       'setKeptAction',

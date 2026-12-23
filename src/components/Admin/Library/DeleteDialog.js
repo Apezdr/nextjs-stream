@@ -3,16 +3,43 @@
 import { useEffect, useRef, useState } from 'react'
 import { Description, Dialog, DialogBackdrop, DialogPanel, DialogTitle } from '@headlessui/react'
 import { formatSize, formatTitles } from '@src/lib/adminLibrary/format'
-import { checkRemovalsAction, deleteTitleAction } from '@src/lib/adminLibrary/removalActions'
+import { checkRemovalsAction, deleteTitleAction, watchTitleAction } from '@src/lib/adminLibrary/removalActions'
 import { BUTTON, DANGER_BUTTON } from './styles'
 
+/** Then the delete has most likely failed. Radarr and Sonarr don't say so. */
+const GIVE_UP_AFTER_MS = 20 * 60 * 1000
+const LET_GO = ['deleted', 'deleting']
+
 const sum = (rows) => rows.reduce((total, row) => total + row.bytes, 0)
+
+/**
+ * Watches a title Radarr or Sonarr has let go of, until its files are gone.
+ * They finish with or without this page, so it may stop at any time.
+ */
+async function seeItGo(key, stop) {
+  const giveUpAt = Date.now() + GIVE_UP_AFTER_MS
+  while (!stop.current && Date.now() < giveUpAt) {
+    try {
+      const result = await watchTitleAction(key)
+      if (result.status !== 'deleting') return result
+    } catch {
+      stop.current = true
+    }
+  }
+  return {
+    status: 'deleting',
+    problem: stop.current
+      ? 'Its files are still being deleted. That goes on without this page.'
+      : 'Its folder is still there after 20 minutes. If it stays, delete it on the server by hand.',
+  }
+}
 
 /** What became of a title: null while it waits its turn. */
 function Outcome({ result, isCurrent }) {
   if (isCurrent) return <span className="text-gray-500">Deleting…</span>
   if (!result) return null
   if (result.status === 'deleted') return <span className="font-semibold text-green-800">Deleted</span>
+  if (result.status === 'deleting') return <span className="font-semibold text-amber-700">Still deleting</span>
   return <span className="font-semibold text-red-700">{result.status === 'refused' ? 'Not deleted' : 'Not sure'}</span>
 }
 
@@ -45,7 +72,7 @@ function consequence(ready) {
  *
  * @param {Object} props
  * @param {string[]} props.keys - libraryKey of each ticked title
- * @param {(deletedKeys: string[]) => void} props.onClose
+ * @param {(deletedKeys: string[]) => void} props.onClose - with the titles deleted, or still being deleted
  */
 export default function DeleteDialog({ keys, onClose }) {
   // checking | failed | ready | deleting | done
@@ -79,7 +106,7 @@ export default function DeleteDialog({ keys, onClose }) {
   const blocked = checks.filter((row) => row.problem)
   const deleted = ready.filter((row) => results[row.key]?.status === 'deleted')
 
-  const isUnsure = ready.some((row) => results[row.key]?.status === 'unconfirmed')
+  const has = (status) => ready.some((row) => results[row.key]?.status === status)
   const untouched = ready.filter((row) => !results[row.key])
 
   const deleteAll = async () => {
@@ -90,6 +117,7 @@ export default function DeleteDialog({ keys, onClose }) {
       let result
       try {
         result = await deleteTitleAction(row.key)
+        if (result.status === 'deleting') result = await seeItGo(row.key, stop)
       } catch {
         // The request may have been carried out all the same. The next would fare no better
         result = { status: 'unconfirmed', problem: 'No answer came back, so it isn’t known whether it was deleted.' }
@@ -102,7 +130,7 @@ export default function DeleteDialog({ keys, onClose }) {
   }
 
   const close = () => {
-    if (phase !== 'deleting') onClose(deleted.map((row) => row.key))
+    if (phase !== 'deleting') onClose(ready.filter((row) => LET_GO.includes(results[row.key]?.status)).map((row) => row.key))
   }
 
   const heading = {
@@ -110,16 +138,16 @@ export default function DeleteDialog({ keys, onClose }) {
     failed: 'That could not be checked',
     ready: ready.length === 0 ? 'None of these can be deleted' : `Delete ${ready.length === 1 ? ready[0].title : formatTitles(ready.length)}?`,
     deleting: `Deleting ${formatTitles(ready.length)}…`,
-    done: deleted.length === 0 ? (isUnsure ? 'It isn’t known what was deleted' : 'Nothing was deleted') : `Deleted ${formatTitles(deleted.length)}, ${formatSize(sum(deleted))}`,
+    done: deleted.length === 0 ? (has('deleting') ? 'Still deleting' : has('unconfirmed') ? 'It isn’t known what was deleted' : 'Nothing was deleted') : `Deleted ${formatTitles(deleted.length)}, ${formatSize(sum(deleted))}`,
   }[phase]
 
   const words = {
     checking: 'Nothing is deleted yet.',
     failed: 'Nothing was deleted. Close this and try again.',
     ready: ready.length === 0 ? 'Nothing was deleted.' : consequence(ready),
-    deleting: 'Keep this page open. Titles already deleted stay deleted if you stop.',
+    deleting: 'A large title can take several minutes. Keep this page open; what is already deleted stays deleted if you stop.',
     done: [
-      deleted.length > 0 ? 'The library stops listing them at its next sync.' : 'Each title below says why.',
+      deleted.length > 0 ? 'The library stops listing them at its next sync.' : 'Each title below says more.',
       untouched.length > 0 ? `${formatTitles(untouched.length)} not started.` : '',
     ].join(' '),
   }[phase]
