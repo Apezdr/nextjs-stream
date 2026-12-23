@@ -1,11 +1,13 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
 import { formatCount, formatSize, formatTitles, lastWatchedWords } from '@src/lib/adminLibrary/format'
 import { setKeptAction } from '@src/lib/adminLibrary/keepActions'
 import { daysOfRoom } from '@src/lib/adminLibrary/room'
+import DeleteDialog from './DeleteDialog'
 import TitleLink from './TitleLink'
-import { BAR_BUTTON, BUTTON, CELL, HEAD_CELL, SMALL, TABLE } from './styles'
+import { BAR_BUTTON, BUTTON, CELL, DANGER_BUTTON, HEAD_CELL, SMALL, TABLE } from './styles'
 
 const GIB = 1024 ** 3
 const GOALS = [
@@ -93,7 +95,8 @@ function notSuggestedWords({ watched, watchlist, new: arrived, kept }) {
 
 /**
  * What to remove when the drive is running out, best first. Titles are ticked
- * to see what they would give back, or kept so they are never suggested again.
+ * to see what they would give back, then deleted, or kept so they are never
+ * suggested again.
  *
  * @param {Object} props
  * @param {Array<Object>} props.suggestions - the first suggestions, best first
@@ -103,11 +106,13 @@ function notSuggestedWords({ watched, watchlist, new: arrived, kept }) {
  */
 export default function SpaceTab({ suggestions, total, notSuggested, room }) {
   const [ticked, setTicked] = useState(() => new Set())
-  // Kept a moment ago: gone from the list before the refreshed one arrives
+  // Kept or deleted a moment ago: gone from the list before the refreshed one arrives
   const [hidden, setHidden] = useState(() => new Set())
   const [shown, setShown] = useState(ROWS_AT_A_TIME)
   const [note, setNote] = useState(null) // { text, undo?: string[] }
+  const [isDeleting, setIsDeleting] = useState(false)
   const [isPending, startTransition] = useTransition()
+  const router = useRouter()
 
   const open = suggestions.filter((row) => !hidden.has(row.key))
   const tickedRows = open.filter((row) => ticked.has(row.key))
@@ -162,6 +167,14 @@ export default function SpaceTab({ suggestions, total, notSuggested, room }) {
     })
     const names = rows.length === 1 ? rows[0].title : formatTitles(rows.length)
     setKept(rows.map((row) => row.key), true, `Keeping ${names}. ${rows.length === 1 ? 'It' : 'They'} won’t be suggested again.`)
+  }
+
+  const closeDelete = (deletedKeys) => {
+    setIsDeleting(false)
+    if (deletedKeys.length === 0) return
+    hide(deletedKeys, true)
+    setNote(null)
+    startTransition(() => router.refresh())
   }
 
   return (
@@ -269,9 +282,6 @@ export default function SpaceTab({ suggestions, total, notSuggested, room }) {
             <strong role="status" className="block text-base">
               {formatTitles(tickedRows.length)}, {formatSize(tickedBytes)}
             </strong>
-            <span className="block text-[13px] text-gray-300">
-              This page can’t delete files yet. Remove these in Radarr or Sonarr.
-            </span>
           </div>
           <button type="button" onClick={() => setTicked(new Set())} className={BAR_BUTTON}>
             Untick all
@@ -279,8 +289,13 @@ export default function SpaceTab({ suggestions, total, notSuggested, room }) {
           <button type="button" onClick={() => keep(tickedRows)} disabled={isPending} className={BAR_BUTTON}>
             Keep these
           </button>
+          <button type="button" onClick={() => setIsDeleting(true)} disabled={isPending} className={DANGER_BUTTON}>
+            Delete…
+          </button>
         </div>
       ) : null}
+
+      {isDeleting ? <DeleteDialog keys={tickedRows.map((row) => row.key)} onClose={closeDelete} /> : null}
     </div>
   )
 }

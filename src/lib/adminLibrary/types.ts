@@ -9,10 +9,14 @@ export type LibraryKind = 'movie' | 'tv'
  */
 export const libraryKey = (kind: LibraryKind, originalTitle: string): string => `${kind}:${originalTitle}`
 
+export const isLibraryKey = (key: unknown): key is string =>
+  typeof key === 'string' && key.length <= 1000 && /^(movie|tv):./.test(key)
+
 export interface LibraryTitle {
   key: string
   kind: LibraryKind
   id: string
+  tmdbId: number | null
   title: string
   originalTitle: string
   posterURL: string | null
@@ -34,6 +38,8 @@ export interface LibraryTitle {
   onWatchlist: boolean
   /** An admin chose to keep it: never suggested for removal. */
   kept: boolean
+  /** Its files were deleted from this page; the next sync drops it from the library. */
+  deleted: boolean
   rating: number | null
   votes: number | null
   /** What is wrong or unusual about it, in words; empty for nearly every title. */

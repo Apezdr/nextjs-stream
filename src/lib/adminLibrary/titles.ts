@@ -6,6 +6,7 @@
 // single page of it can be sorted without the rest.
 import 'server-only'
 import type { ObjectId } from 'mongodb'
+import { deletedLibraryIds } from '@src/lib/arr/requestLog'
 import clientPromise from '@src/lib/mongodb'
 import { getFullImageUrl } from '@src/utils'
 import { displayTitleOf, resolutionLabel, yearOf } from '@src/utils/media/detailsFacts'
@@ -16,6 +17,12 @@ import { libraryKey, type LibraryKind, type LibraryTitle } from './types'
 import { watchesByTitle, type WatchRow } from './watches'
 
 const HOUR_MS = 60 * 60 * 1000
+/**
+ * How long a title deleted here reads as deleted while the library still lists
+ * it. A sync drops it long before; one still listed a day later has files on
+ * another server.
+ */
+const DELETED_FOR_MS = 24 * HOUR_MS
 /** Files with no known server: counted in a title's size, never as room on a drive. */
 const NO_SERVER = ''
 
@@ -113,7 +120,7 @@ const posterOf = (doc: FlatTitle): string | null =>
 export async function listLibraryTitles(): Promise<LibraryTitle[]> {
   const db = (await clientPromise).db('Media')
 
-  const [movies, shows, episodeGroups, watchRows, watchlist, kept] = await Promise.all([
+  const [movies, shows, episodeGroups, watchRows, watchlist, kept, deleted] = await Promise.all([
     db
       .collection<FlatMovie>('FlatMovies')
       .find({}, {
@@ -174,6 +181,7 @@ export async function listLibraryTitles(): Promise<LibraryTitle[]> {
       .find({}, { projection: { _id: 0, mediaType: 1, tmdbId: 1, libraryMediaId: 1 } })
       .toArray(),
     listKeptKeys(),
+    deletedLibraryIds(new Date(Date.now() - DELETED_FOR_MS)),
   ])
 
   // Only the episodes someone watched are needed to name the rows' titles
@@ -203,6 +211,7 @@ export async function listLibraryTitles(): Promise<LibraryTitle[]> {
       key,
       kind,
       id: String(doc._id),
+      tmdbId: typeof doc.metadata?.id === 'number' ? doc.metadata.id : null,
       title: displayTitleOf(doc) || originalTitle,
       originalTitle,
       posterURL: posterOf(doc),
@@ -211,13 +220,17 @@ export async function listLibraryTitles(): Promise<LibraryTitle[]> {
       onWatchlist:
         wanted.has(titleKey({ mediaType: kind, tmdbId: doc.metadata?.id })) || wanted.has(`${kind}:${doc.mediaId}`),
       kept: kept.has(key),
+      deleted: deleted.has(String(doc._id)),
       votes: doc.metadata?.vote_count ?? null,
     }
   }
 
+  const deletedNote = (doc: FlatTitle): string[] =>
+    deleted.has(String(doc._id)) ? ['Files deleted: it leaves the library at the next sync'] : []
+
   const movieTitles = movies.map((movie): LibraryTitle => {
     const bytes = movie.size ?? 0
-    const notes: string[] = []
+    const notes = deletedNote(movie)
     if (!movie.videoURL) notes.push('No video')
     else if (!isWebVisible(movie)) notes.push('Hidden from viewers')
     if (movie.creditsStatus) notes.push('Credits error')
@@ -260,7 +273,7 @@ export async function listLibraryTitles(): Promise<LibraryTitle[]> {
     }
     const [commonest] = [...episodesByQuality].sort((a, b) => b[1] - a[1])
 
-    const notes: string[] = []
+    const notes = deletedNote(show)
     if (groups.length === 0) notes.push('No episodes')
     else if (!isShowWebVisible(show)) notes.push('Hidden from viewers')
     if (show.creditsStatus || sum((group) => group.creditsErrors) > 0) notes.push('Credits error')

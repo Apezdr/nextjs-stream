@@ -5,12 +5,10 @@
 import { revalidatePath } from 'next/cache'
 import { adminGate } from '@src/lib/roles/gates'
 import { keepTitles, stopKeepingTitles } from './keeps'
+import { isLibraryKey } from './types'
 
 /** More than the page can tick at once, so only a hand-made request is refused. */
 const MAX_KEYS = 500
-
-const isLibraryKey = (key: unknown): key is string =>
-  typeof key === 'string' && key.length <= 1000 && /^(movie|tv):./.test(key)
 
 /**
  * Keep titles, or stop keeping them.

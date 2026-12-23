@@ -116,11 +116,11 @@ export interface ArrRequestOptions {
 
 /**
  * One request, parsed as JSON. Every failure is an ArrError; an empty body
- * (a 202 with nothing in it) resolves to null.
+ * (a 202 or a delete, with nothing in it) resolves to null.
  */
 export async function arrRequest<T = unknown>(
   config: ArrConfig,
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   { params, data, timeoutMs }: ArrRequestOptions = {}
 ): Promise<T> {

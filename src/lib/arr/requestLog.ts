@@ -1,5 +1,5 @@
 // src/lib/arr/requestLog.ts
-// Who did what with Radarr and Sonarr: every add, search and grab, admins'
+// Who did what with Radarr and Sonarr: every add, search, grab and delete, admins'
 // included. It's the audit trail, and it says which titles a user requested,
 // which is what a request grant lets them search and pick for afterwards.
 import 'server-only'
@@ -9,7 +9,7 @@ import type { ArrService, TitleRef } from './types'
 
 const log = createLogger('ArrRequestLog')
 
-export type ArrActivityKind = 'add' | 'search' | 'grab'
+export type ArrActivityKind = 'add' | 'search' | 'grab' | 'delete'
 
 const logCollection = async () => (await clientPromise).db('Media').collection('ArrRequests')
 
@@ -26,10 +26,22 @@ async function ensureIndexes(collection: Awaited<ReturnType<typeof logCollection
 export interface ArrActivity {
   kind: ArrActivityKind
   actor: { userId: string; userName: string }
-  ref: TitleRef
+  /** A delete's title may have no TMDB id. */
+  ref: { mediaType: TitleRef['mediaType']; tmdbId: number | null }
   service: ArrService
-  /** What was chosen: profile, scope, mode, release title. */
+  /** What was chosen: profile, scope, mode, release title; for a delete, see DeleteDetail. */
   detail?: Record<string, unknown>
+}
+
+/** What a delete records. */
+export interface DeleteDetail {
+  title: string
+  folder: string
+  bytes: number
+  /** The _id its library document had. */
+  libraryId: string
+  /** The folder was seen gone from the drive. False: it was still there when we stopped looking. */
+  folderGone: boolean
 }
 
 /** Records one action. Never fails it: by now the action has happened. */
@@ -60,4 +72,13 @@ export async function requestedBy(userId: string, ref: TitleRef): Promise<boolea
     { projection: { _id: 1 } }
   )
   return entry !== null
+}
+
+/** Library documents (_id) whose files were deleted this recently: a sync has yet to drop them. */
+export async function deletedLibraryIds(since: Date): Promise<Set<string>> {
+  const collection = await logCollection()
+  const entries = await collection
+    .find({ at: { $gte: since }, kind: 'delete', 'detail.folderGone': true }, { projection: { _id: 0, 'detail.libraryId': 1 } })
+    .toArray()
+  return new Set(entries.map((entry) => String(entry.detail?.libraryId)))
 }

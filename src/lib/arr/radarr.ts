@@ -175,6 +175,25 @@ export async function movieDownload(config: ArrConfig, movieId: number): Promise
   return summarizeDownload(asRecords(records))
 }
 
+/** Every movie Radarr has, as it answers them: ~5 MB at ~900 movies, so never for one card. */
+export async function listMovies(config: ArrConfig): Promise<Array<ArrRecord & { id: number }>> {
+  const movies = await arrRequest<unknown>(config, 'GET', '/api/v3/movie')
+  if (!Array.isArray(movies)) throw new ArrError('invalid_response')
+  return asRecords(movies).filter(hasId)
+}
+
+/**
+ * Removes a movie from Radarr and has it delete the movie's whole folder. The
+ * exclusion stops a monitored collection or an import list from adding the
+ * movie back; adding it by hand, or by a request, still works.
+ */
+export async function deleteMovie(config: ArrConfig, movieId: number, tmdbId: number | null) {
+  await arrRequest(config, 'DELETE', `/api/v3/movie/${movieId}`, {
+    params: { deleteFiles: true, addImportExclusion: true },
+  })
+  forgetMovie(config, tmdbId)
+}
+
 function forgetMovie(config: ArrConfig, tmdbId: unknown) {
   if (typeof tmdbId === 'number') movieCache.delete(`${config.baseUrl}|${tmdbId}`)
   queueCache.clear()
