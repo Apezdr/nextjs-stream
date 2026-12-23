@@ -54,7 +54,7 @@ afterEach(() => {
 })
 
 test('a file server that does not answer is unknown, named, and its error stays in the log', async () => {
-  answer({ default: 'normal', server2: new Error('connect ECONNREFUSED 192.168.1.39:3000') })
+  answer({ default: 'normal', server2: new Error('connect ECONNREFUSED 192.168.1.20:3000') })
 
   const status = await getProcessedSystemStatus()
 
@@ -62,10 +62,10 @@ test('a file server that does not answer is unknown, named, and its error stays 
   expect(status.servers[1].message).toBe('Server unreachable')
   expect(status.overall.level).toBe('unknown')
   expect(status.overall.message).toBe("Can't reach Server 2. Titles stored there may not play right now.")
-  expect(JSON.stringify(status)).not.toContain('192.168.1.39')
+  expect(JSON.stringify(status)).not.toContain('192.168.1.20')
   expect(warn).toHaveBeenCalledWith(
     'System status: server2 did not answer:',
-    'connect ECONNREFUSED 192.168.1.39:3000'
+    'connect ECONNREFUSED 192.168.1.20:3000'
   )
 })
 

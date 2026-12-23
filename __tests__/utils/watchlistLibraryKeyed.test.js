@@ -19,7 +19,7 @@
 const { ObjectId } = require('mongodb')
 
 const USER_ID = '64b7f0c2a1b2c3d4e5f60718'
-const PLAYLIST_ID = '68eda138767b1e172b9d7c6c'
+const PLAYLIST_ID = '64b0c0de0000000000aa7c6c'
 const SINTEL = 'mid:e31a15704f374ca9'
 const BUNNY = 'mid:79b5f61dd251e37d'
 const SINTEL_TMDB_ID = 45745

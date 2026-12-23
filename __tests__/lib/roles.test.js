@@ -77,7 +77,7 @@ describe('permissionsFor', () => {
   const MANAGER = { id: 'r3', name: 'Media manager', grants: { 'arr.manage': {} } }
 
   test('an admin holds every capability at full strength, with no roles', async () => {
-    const permissions = await permissionsFor({ id: 'a', name: 'Adam', role: 'admin' })
+    const permissions = await permissionsFor({ id: 'a', name: 'Alex', role: 'admin' })
     expect(permissions.admin).toBe(true)
     expect(grantOf(permissions, arrRequest)).toEqual(arrRequest.full)
     expect(grantOf(permissions, arrManage)).toEqual({})

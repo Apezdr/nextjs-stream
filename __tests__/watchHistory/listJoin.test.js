@@ -5,22 +5,22 @@
  */
 
 const ROW = {
-  userId: '6578feca7317f7b672cebb5e',
+  userId: '64b0c0de0000000000cc0001',
   videoId:
-    'https://transcoder.adamdrumm.com/stream/bW92aWVzL1RoZSBEZWF0aCBvZiBSb2JpbiBIb29kL1RoZS5EZWF0aC5vZi5Sb2Jpbi5Ib29kLjIwMjYuMTA4MHAuUmVtdXguQVZDLkRUUy1IRC5NQS41LjEtcGxheUJELm1rdg/master.m3u8',
+    'https://transcoder.example.com/stream/bW92aWVzL1RoZSBEZWF0aCBvZiBSb2JpbiBIb29kL1RoZS5EZWF0aC5vZi5Sb2Jpbi5Ib29kLjIwMjYuMTA4MHAuUmVtdXguQVZDLkRUUy1IRC5NQS41LjEtcGxheUJELm1rdg/master.m3u8',
   normalizedVideoId: 'be3c43b80607eb92',
-  playbackTime: 6472.6572265625,
-  lastUpdated: new Date('2026-09-09T05:55:37.539Z'),
+  playbackTime: 6500.25,
+  lastUpdated: new Date('2026-09-01T12:00:00.000Z'),
   mediaType: 'movie',
   mediaId: 'mid:561b3c99f9fb2854',
   isValid: true,
 }
 const DOC = {
-  _id: '6a5fb4ece53d98b4b0903144',
+  _id: '64b0c0de0000000000bb0002',
   title: 'The Death of Robin Hood',
   originalTitle: 'The Death of Robin Hood',
   videoURL:
-    'https://personalserver.adamdrumm.com/movies/The%20Death%20of%20Robin%20Hood/The.Death.of.Robin.Hood.2026.1080p.Remux.AVC.DTS-HD.MA.5.1-playBD.mkv',
+    'https://files.example.com/movies/The%20Death%20of%20Robin%20Hood/The.Death.of.Robin.Hood.2026.1080p.Remux.AVC.DTS-HD.MA.5.1-playBD.mkv',
   duration: 7314724,
   normalizedVideoId: 'be3c43b80607eb92',
   mediaId: 'mid:561b3c99f9fb2854',

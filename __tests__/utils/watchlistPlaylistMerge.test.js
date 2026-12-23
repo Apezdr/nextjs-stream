@@ -37,7 +37,7 @@ describe('a title’s identity', () => {
   it('is a library id only in the form the media processor writes', () => {
     expect(isLibraryMediaId(SINTEL)).toBe(true)
     // Not a catalog document's _id, which changes when a title leaves and comes back
-    expect(isLibraryMediaId('6a4fa5575bd6dc41316ddacd')).toBe(false)
+    expect(isLibraryMediaId('64b0c0de0000000000bb0001')).toBe(false)
     expect(isLibraryMediaId('mid:')).toBe(false)
     expect(isLibraryMediaId(undefined)).toBe(false)
     expect(isLibraryMediaId(45745)).toBe(false)

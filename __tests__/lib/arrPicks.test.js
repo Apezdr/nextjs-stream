@@ -39,7 +39,7 @@ let requestLog
 // A manager (what an admin is): no limits.
 const MANAGER = {
   userId: 'admin-1',
-  userName: 'Adam',
+  userName: 'Alex',
   permissions: { profiles: { radarr: 'all', sonarr: 'all' }, manual: true, anyTitle: true, manage: true },
 }
 // A requester who may pick by hand, HD-1080p movies only.

@@ -6,14 +6,14 @@ prefetch in `next dev`.
 
 - BUILD: `npm run e2e:build` (= `next build` with `EXPOSE_TESTING_API=1`), then
   `npm run e2e:start` (= `next start -p 3232`). It takes the DEV server's port
-  on purpose: sign-in only works on https://cinema-local.adamdrumm.com, which
+  on purpose: sign-in only works on your local site address (`NEXT_PUBLIC_BASE_URL`), which
   proxies to 3232, so stop the dev server first. Stop whatever is listening on
   3232 before a new build; `next start` forks a child, so stop by port, not by launcher PID.
 - EXPOSE: `EXPOSE_TESTING_API=1` at BUILD time turns on
   `experimental.exposeTestingApiInProductionBuild` in `next.config.js`. Setting
   it only for `next start` does nothing. Real builds (Dockerfile) never set it.
 - RUN: `npm run e2e` (= `playwright test`, config in `playwright.config.js`).
-  `BASE_URL` overrides the default `https://cinema-local.adamdrumm.com`. First run on a
+  `BASE_URL` overrides the default, `NEXT_PUBLIC_BASE_URL` from `.env.local`. First run on a
   machine: `npx playwright install chromium`.
 - TEST USER: a real, approved, full-access account, signed in through the device
   flow: `npm run e2e:login` prints a `/device?user_code=…` address; approve it in

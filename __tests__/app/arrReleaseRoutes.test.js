@@ -28,7 +28,7 @@ const grabRoute = require('@src/app/api/authenticated/arr/releases/[searchId]/gr
 // What requireArrAccess() answers for an admin
 const ADMIN = {
   userId: 'admin-1',
-  userName: 'Adam',
+  userName: 'Alex',
   permissions: { profiles: { radarr: 'all', sonarr: 'all' }, manual: true, anyTitle: true, manage: true },
 }
 const BASE = 'http://localhost/api/authenticated/arr'

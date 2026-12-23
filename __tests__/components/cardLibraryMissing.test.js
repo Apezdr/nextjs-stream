@@ -25,7 +25,7 @@ function renderCard(props) {
     <Card
       title="Sintel"
       itemId="item-0"
-      mediaId="68eda138767b1e172b9d7c6d"
+      mediaId="64b0c0de0000000000aa7c6d"
       type="movie"
       posterURL="/sorry-image-not-available.jpg"
       link={null}

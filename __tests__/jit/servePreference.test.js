@@ -98,9 +98,9 @@ describe('identity invariance of the serve-time swap (the load-bearing pin)', ()
     // Serving either URL must key watch history identically, or flipping
     // JIT_SERVE_MODE forks user progress. Production-captured pair.
     const jit =
-      'https://transcoder.adamdrumm.com/stream/bW92aWVzL0tpbmdkb20gb2YgSGVhdmVuL0tpbmdkb20ub2YuSGVhdmVuLjIwMDUuREMuNEsuSERSLkRWLjIxNjBwLkJEUmVtdXguSXRhLkVuZy54MjY1LU5BSE9NLm1rdg/master.m3u8'
+      'https://transcoder.example.com/stream/bW92aWVzL0tpbmdkb20gb2YgSGVhdmVuL0tpbmdkb20ub2YuSGVhdmVuLjIwMDUuREMuNEsuSERSLkRWLjIxNjBwLkJEUmVtdXguSXRhLkVuZy54MjY1LU5BSE9NLm1rdg/master.m3u8'
     const raw =
-      'https://personalserver.adamdrumm.com/movies/Kingdom%20of%20Heaven/Kingdom.of.Heaven.2005.DC.4K.HDR.DV.2160p.BDRemux.Ita.Eng.x265-NAHOM.mkv'
+      'https://files.example.com/movies/Kingdom%20of%20Heaven/Kingdom.of.Heaven.2005.DC.4K.HDR.DV.2160p.BDRemux.Ita.Eng.x265-NAHOM.mkv'
     expect(generateNormalizedVideoId(jit)).toBe(generateNormalizedVideoId(raw))
   })
 })

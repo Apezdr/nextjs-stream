@@ -9,7 +9,7 @@
  */
 const { ObjectId } = require('mongodb')
 
-const PLAYLIST_ID = '68eda138767b1e172b9d7c6c'
+const PLAYLIST_ID = '64b0c0de0000000000aa7c6c'
 
 // Every database read and write, and every lookup, in the order they happen
 const mockCalls = []

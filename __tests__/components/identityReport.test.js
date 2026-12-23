@@ -148,7 +148,7 @@ describe('IdentityReport', () => {
       report: {
         ...idle,
         data: renamedReport({
-          'movies/The End?': { tmdbId: 464737, title: 'The End?', id: '6a4fa5575bd6dc41316ddacd' },
+          'movies/The End?': { tmdbId: 464737, title: 'The End?', id: '64b0c0de0000000000bb0001' },
           'movies/Big Buck Bunny': { tmdbId: null, title: 'Big Buck Bunny', id: 'bbb' },
         }),
       },

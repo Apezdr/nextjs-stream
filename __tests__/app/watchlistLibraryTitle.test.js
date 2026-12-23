@@ -31,7 +31,7 @@ jest.mock('@src/utils/watchlist/database', () => ({ ensureDefaultPlaylist: jest.
 const { DELETE, GET, POST } = require('@src/app/api/authenticated/watchlist/route')
 
 // The catalog document's _id, which is what the web and the apps send as mediaId
-const SINTEL_DOC = '6a4fa5575bd6dc41316ddacd'
+const SINTEL_DOC = '64b0c0de0000000000bb0001'
 const SINTEL = 'mid:e31a15704f374ca9'
 const SINTEL_TMDB_ID = 45745
 const BASE = 'https://cinema.example/api/authenticated/watchlist'
@@ -86,8 +86,8 @@ describe('toggle, as the web’s heart button sends it', () => {
   it('takes a title that has left the library off the list when the toggle sends back its list row’s id', async () => {
     // What a client holds for such a row: the list shows it under its own id,
     // and it has no TMDB id to be named by
-    const rowId = '68eda138767b1e172b9d7c6d'
-    const playlistId = '68eda138767b1e172b9d7c6c'
+    const rowId = '64b0c0de0000000000aa7c6d'
+    const playlistId = '64b0c0de0000000000aa7c6c'
     mockFindLibraryTitleIdentity.mockResolvedValue(null)
     mockCheckWatchlistStatus.mockResolvedValue({ id: rowId, libraryMediaId: SINTEL, title: 'Sintel' })
 
@@ -140,11 +140,11 @@ describe('add', () => {
   it('adds a library title with no TMDB id under its library id', async () => {
     mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, libraryMediaId: SINTEL })
 
-    const response = await post('action=add', { mediaType: 'movie', title: 'Sintel', mediaId: SINTEL_DOC, playlistId: '68eda138767b1e172b9d7c6c' })
+    const response = await post('action=add', { mediaType: 'movie', title: 'Sintel', mediaId: SINTEL_DOC, playlistId: '64b0c0de0000000000aa7c6c' })
 
     expect(response.status).toBe(201)
     const [added] = mockAddToWatchlist.mock.calls[0]
-    expect(added).toMatchObject({ libraryMediaId: SINTEL, mediaType: 'movie', playlistId: '68eda138767b1e172b9d7c6c' })
+    expect(added).toMatchObject({ libraryMediaId: SINTEL, mediaType: 'movie', playlistId: '64b0c0de0000000000aa7c6c' })
     expect(added.tmdbId).toBeUndefined()
   })
 
@@ -228,10 +228,10 @@ describe('status and remove', () => {
   })
 
   it('removes an item by its own id: the one way to remove a title that has left the library', async () => {
-    const response = await remove('action=remove&id=68eda138767b1e172b9d7c6c')
+    const response = await remove('action=remove&id=64b0c0de0000000000aa7c6c')
 
     expect(response.status).toBe(200)
-    expect(mockRemoveFromWatchlist).toHaveBeenCalledWith('68eda138767b1e172b9d7c6c')
+    expect(mockRemoveFromWatchlist).toHaveBeenCalledWith('64b0c0de0000000000aa7c6c')
     expect(mockFindLibraryTitleIdentity).not.toHaveBeenCalled()
   })
 })

@@ -40,7 +40,7 @@ const { logArrActivity, requestedBy } = require('@src/lib/arr/requestLog')
 // A manager (what an admin is): every service and profile, no limits.
 const MANAGER = {
   userId: 'admin-1',
-  userName: 'Adam',
+  userName: 'Alex',
   permissions: { profiles: { radarr: 'all', sonarr: 'all' }, manual: true, anyTitle: true, manage: true },
 }
 // A requester: HD-1080p movies only by default.

@@ -183,7 +183,7 @@ export function readCastSnapshot() {
       mediaLoaded: Boolean(player?.isMediaLoaded),
       // The DEVICE, not the receiver application. RemotePlayer.displayName is
       // copied straight from session.displayName, which is the name of the Cast
-      // app — so it reads "Adam Cinema - Local" rather than the television it is
+      // app — so it reads "Home Cinema - Local" rather than the television it is
       // playing on, which is the one thing a person actually wants to be told.
       // getCastDevice() returns a chrome.cast.Receiver, whose friendlyName is
       // the device. There is deliberately no fallback to the app name: with no

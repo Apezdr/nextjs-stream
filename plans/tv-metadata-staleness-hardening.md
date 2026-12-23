@@ -7,7 +7,7 @@ The movie sync path was recently hardened against three distinct "frontend shows
 This plan ports the movie hardening to TV. It spans **two repos**:
 
 - **Frontend** — `nextjs-stream` (this repo): `src/utils/sync/domain/tv/`
-- **Backend** — `nextjs-stream-media-processor` (sibling repo, path `../nextjs-stream-media-processor` / `C:\Users\Adrum\Documents\github\nextjs-stream-media-processor`): `node/sqlite/metadataHashes.mjs`, `node/sqliteDatabase.mjs`, `node/components/media-scanner/domain/tv-scanner.mjs`, `node/app.mjs`
+- **Backend** — `nextjs-stream-media-processor` (sibling repo, path `../nextjs-stream-media-processor`): `node/sqlite/metadataHashes.mjs`, `node/sqliteDatabase.mjs`, `node/components/media-scanner/domain/tv-scanner.mjs`, `node/app.mjs`
 
 No TV symptom has been *reported* yet — this is preventative. Recommended ordering: **Phase 1 (show-level) first** (fully exposed, highest visibility), **Phase 2 (episode-level) second** (already frozen-hash-protected + has an inline fallback, so lower urgency). Run the **detection pass** (below) first to see if anything is already stuck.
 
@@ -61,10 +61,10 @@ Frontend (this repo):
 
 Mirror the movie reconciliation to see whether any TV is *already* stuck before investing in code. Compare the frontend's stored id against the on-disk metadata.
 
-- **Shows**: for each `FlatTVShows` doc, compare `metadata.id` against the on-disk `N:\html\tv\<originalTitle>\metadata.json` `id`.
+- **Shows**: for each `FlatTVShows` doc, compare `metadata.id` against the on-disk `tv/<originalTitle>/metadata.json` `id`.
 - **Episodes**: for each `FlatEpisodes` doc, compare its `metadata.id` / episode identity against the parent show's on-disk `metadata.seasons[].episodes[]`.
 
-Tools: MongoDB MCP (DB `Media`, collections `FlatTVShows`, `FlatEpisodes`, `FlatSeasons`); on-disk media at `/var/www/html` ↔ `N:\html`. Report divergences; if found, the same `$unset syncHash + metadataHash` reset unsticks them once the code fixes are deployed.
+Tools: MongoDB MCP (DB `Media`, collections `FlatTVShows`, `FlatEpisodes`, `FlatSeasons`); on-disk media in the file server's web root. Report divergences; if found, the same `$unset syncHash + metadataHash` reset unsticks them once the code fixes are deployed.
 
 ---
 
@@ -127,7 +127,7 @@ Seasons source metadata inline from the parent show (`SeasonSyncService` ~L175-2
 
 ## Testing & rollout
 
-1. **Backend**: `node --check` the edited `.mjs` files; deploy the media-processor image (rebuild → redeploy container on 192.168.1.39).
+1. **Backend**: `node --check` the edited `.mjs` files; deploy the media-processor image (rebuild → redeploy the container).
 2. **Frontend**: `npx tsc --noEmit` (must stay at 0 errors); deploy `nextjs-stream`.
 3. **Functional validation**: pick a test show, change its `tmdb_id` in `tmdb.config`, let the scanner regenerate, confirm `FlatTVShows.metadata.id` updates on the next sync (and the show page reflects it after the ~2-min `cacheLife('mediaLists')` render cache).
 4. **Reconciliation**: for any shows/episodes found divergent in Phase 0 (or after deploy), `$unset syncHash` + `metadataHash` on the affected `FlatTVShows` / `FlatEpisodes` docs so the next sync re-pulls fresh.

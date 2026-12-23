@@ -14,7 +14,7 @@ const { requireArrAccess } = require('@src/lib/arr/access')
 
 const ADMIN = {
   userId: 'a',
-  userName: 'Adam',
+  userName: 'Alex',
   admin: true,
   grants: { 'arr.request': { radarr: 'all', sonarr: 'all', manual: true, anyTitle: true }, 'arr.manage': {} },
 }

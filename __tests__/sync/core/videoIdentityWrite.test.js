@@ -3,8 +3,8 @@ import { generateNormalizedVideoId } from '@src/utils/videoIdentity'
 
 // The two path shapes that produced the real fork: the same movie on two
 // servers, one of which mounts its library under a `/media` prefix.
-const OWNER_URL = 'https://cinema-local.example.com/media/movies/Wolfs/Wolfs.2024.2160p.mp4'
-const OTHER_URL = 'https://personalserver.example.com/movies/Wolfs/Wolfs.2024.2160p.mp4'
+const OWNER_URL = 'https://media.example.com/media/movies/Wolfs/Wolfs.2024.2160p.mp4'
+const OTHER_URL = 'https://files.example.com/movies/Wolfs/Wolfs.2024.2160p.mp4'
 
 describe('resolveEffectiveVideoUrl', () => {
   it('takes the incoming URL when this server owns the field and changed it', () => {
@@ -67,7 +67,7 @@ describe('the identity fork this rule prevents', () => {
   })
 
   it("a non-owning server's pass keys the document to the URL clients are served", () => {
-    // The exact production shape: cinema-local owns videoURL; personalserver
+    // The exact production shape: one server owns videoURL; the other
     // syncs the same title, is denied the videoURL write, and must NOT re-key
     // the document to its own path.
     const effective = resolveEffectiveVideoUrl({
@@ -97,7 +97,7 @@ describe('the identity fork this rule prevents', () => {
   it('a locked JIT URL keys to the same id as the raw source URL', () => {
     // Transport invariance still holds through this rule: the canonicalizer
     // maps a /stream/<b64>/ URL back to its source pathname.
-    const raw = 'https://personalserver.example.com/movies/Wolfs/Wolfs.2024.2160p.mp4'
+    const raw = 'https://files.example.com/movies/Wolfs/Wolfs.2024.2160p.mp4'
     const key = Buffer.from('movies/Wolfs/Wolfs.2024.2160p.mp4').toString('base64url')
     const jit = `https://transcoder.example.com/stream/${key}/master.m3u8`
 
