@@ -264,6 +264,12 @@ export async function getDeletionRequests(filters = {}, pagination = { page: 0, 
   }
 }
 
+/** How many deletion requests are open: waiting for their date or an admin, or started and not finished. */
+export async function countOpenDeletionRequests() {
+  const client = await clientPromise
+  return client.db('Users').collection('DeletionRequests').countDocuments({ status: { $in: OPEN_STATUSES } })
+}
+
 /**
  * Cancel a deletion request
  * @param {string} deletionRequestId - Deletion request ID

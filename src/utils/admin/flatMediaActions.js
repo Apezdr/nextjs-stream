@@ -119,8 +119,6 @@ function isDuplicateKeyError(error) {
 
 function revalidateMedia() {
   revalidatePath('/admin/media')
-  revalidatePath('/admin/media/movies')
-  revalidatePath('/admin/media/tv')
 }
 
 /**

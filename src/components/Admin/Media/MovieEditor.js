@@ -94,8 +94,8 @@ export default function MovieEditor({ record = null, isNew = false, ownership = 
     <div className="w-full max-w-4xl">
       <div className="mb-6 flex items-center justify-between">
         <div>
-          <Link href="/admin/media/movies" className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700">
-            <ArrowLeftIcon className="h-4 w-4" /> Movies
+          <Link href="/admin/media" className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700">
+            <ArrowLeftIcon className="h-4 w-4" /> Library
           </Link>
           <h1 className="mt-1 text-2xl font-semibold text-gray-900">
             {isNew ? 'Add Movie' : form.title || 'Edit Movie'}
@@ -118,7 +118,7 @@ export default function MovieEditor({ record = null, isNew = false, ownership = 
                 }}
               />
             )}
-            <DeleteMediaButton type="movie" id={record._id} label={form.title} redirectTo="/admin/media/movies" variant="button" />
+            <DeleteMediaButton type="movie" id={record._id} label={form.title} redirectTo="/admin/media" variant="button" />
           </div>
         )}
       </div>

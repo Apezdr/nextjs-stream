@@ -8,6 +8,7 @@ import JitServeSettings from '@components/Admin/Settings/JitServeSettings'
 import LastSyncTime from '@components/Admin/Settings/LastSyncTime'
 import { EyeIcon, EyeSlashIcon } from '@heroicons/react/20/solid'
 import ServerList from './ServerList'
+import WipeDbButton from './WipeDbButton'
 
 export default function SettingsList({ settings }) {
   const {
@@ -86,6 +87,16 @@ export default function SettingsList({ settings }) {
             />
           </SettingsSection>
         </div>
+        <section className="border-t border-gray-200 pt-10 text-center" aria-labelledby="wipe-media">
+          <h2 id="wipe-media" className="text-base font-semibold leading-7 text-gray-900">
+            Wipe Media
+          </h2>
+          <p className="mx-auto mb-4 mt-1 max-w-prose text-sm leading-6 text-gray-500">
+            Removes every movie and show from the database. The files stay on the file servers, and the next sync adds
+            them again.
+          </p>
+          <WipeDbButton />
+        </section>
       </div>
     </main>
   )

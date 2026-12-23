@@ -149,6 +149,14 @@ export const userQueries = {
   },
 
   /**
+   * How many users match a query
+   *
+   * @param {Object} query - MongoDB query object
+   * @returns {Promise<number>}
+   */
+  count: async (query) => getUsersDb().collection('user').countDocuments(query),
+
+  /**
    * Find multiple users matching a query
    * 
    * @param {Object} query - MongoDB query object

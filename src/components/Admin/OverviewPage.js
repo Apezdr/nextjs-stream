@@ -121,7 +121,6 @@ export default function AdminOverviewPage({
         )}
         {/* Dashboard Header */}
         <DashboardHeader
-          onSyncClick={() => setIsSyncOpen(true)}
           lastSyncTime={lastSyncTime}
           totalUsers={_processedUserData.data?.length ?? 0}
           organizrURL={organizrURL}
@@ -199,7 +198,7 @@ export default function AdminOverviewPage({
           {/* Activity & Management Section */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
             {/* Recently Watched - Takes up 2 columns */}
-            <div className="xl:col-span-2">
+            <div id="live-activity" className="xl:col-span-2 scroll-mt-20">
               <MaterialCard elevation="medium" className="h-full">
                 <MaterialCardHeader
                   title="Recent Activity"

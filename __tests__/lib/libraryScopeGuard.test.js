@@ -32,6 +32,7 @@ const SRC = path.join(ROOT, 'src')
 const EXEMPT_DIRS = [
   'src/utils/sync/',
   'src/utils/admin/',
+  'src/lib/adminLibrary/',
   'src/components/Admin/',
   'src/app/(styled)/admin/',
   'src/app/api/authenticated/admin/',
