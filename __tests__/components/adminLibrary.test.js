@@ -8,9 +8,11 @@ const mockSetKept = jest.fn()
 jest.mock('@src/lib/adminLibrary/keepActions', () => ({ setKeptAction: (...args) => mockSetKept(...args) }))
 const mockCheckRemovals = jest.fn()
 const mockDeleteTitle = jest.fn()
+const mockWatchTitle = jest.fn()
 jest.mock('@src/lib/adminLibrary/removalActions', () => ({
   checkRemovalsAction: (...args) => mockCheckRemovals(...args),
   deleteTitleAction: (...args) => mockDeleteTitle(...args),
+  watchTitleAction: (...args) => mockWatchTitle(...args),
 }))
 jest.mock('next/image', () => ({ __esModule: true, default: () => null }))
 
@@ -116,6 +118,7 @@ describe('Free up space', () => {
     async function open(names, checks) {
       mockCheckRemovals.mockReset().mockResolvedValue(checks)
       mockDeleteTitle.mockReset().mockResolvedValue({ status: 'deleted', bytes: 1 })
+      mockWatchTitle.mockReset()
       mockRefresh.mockReset()
       render(<SpaceTab {...props} />)
       for (const name of names) await click(screen.getByRole('checkbox', { name: `Tick ${name}` }))
@@ -164,6 +167,33 @@ describe('Free up space', () => {
       await act(async () => finish({ status: 'deleted', bytes: 300 * GIB }))
       expect(mockDeleteTitle).toHaveBeenCalledTimes(1)
       expect(within(dialog()).getByText('The library stops listing them at its next sync. 1 title not started.')).toBeInTheDocument()
+    })
+
+    test('keeps watching a title that takes minutes', async () => {
+      await open(['One'], [cleared('One', 300)])
+      mockDeleteTitle.mockResolvedValue({ status: 'deleting' })
+      mockWatchTitle.mockResolvedValueOnce({ status: 'deleting' }).mockResolvedValueOnce({ status: 'deleted' })
+      await click(button('Delete 1 title'))
+      expect(mockDeleteTitle).toHaveBeenCalledTimes(1)
+      expect(mockWatchTitle.mock.calls).toEqual([['movie:One'], ['movie:One']])
+      expect(within(dialog()).getByRole('heading', { name: 'Deleted 1 title, 300 GB' })).toBeInTheDocument()
+    })
+
+    test('stopping while one is still going says it goes on, and takes it off the list', async () => {
+      await open(['One', 'Two'], [cleared('One', 300), cleared('Two', 250)])
+      mockDeleteTitle.mockResolvedValue({ status: 'deleting' })
+      let answer
+      mockWatchTitle.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+      await click(button('Delete 2 titles'))
+      await click(button('Stop after this one'))
+      await act(async () => answer({ status: 'deleting' }))
+      expect(within(dialog()).getByRole('heading', { name: 'Still deleting' })).toBeInTheDocument()
+      expect(within(dialog()).getByText('Its files are still being deleted. That goes on without this page.')).toBeInTheDocument()
+      expect(mockDeleteTitle).toHaveBeenCalledTimes(1)
+
+      await click(button('Close'))
+      expect(screen.queryByRole('checkbox', { name: 'Tick One' })).not.toBeInTheDocument()
+      expect(isTicked('Two')).toBe(true)
     })
 
     test('an answer that never comes ends it, without a claim either way', async () => {

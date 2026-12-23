@@ -7,7 +7,8 @@
 // What Radarr and Sonarr do with a delete (read in their source, 2026-12):
 // - the title leaves their database, and the request is answered; its folder is
 //   deleted afterwards, in the background, and a failure there is only logged.
-//   So the folder is looked for before the delete and watched for after it;
+//   So the folder is looked for before the delete and watched for after it. On
+//   a busy hard drive one large file takes over a minute, a long show more;
 // - the whole folder goes, with the files other programs put in it;
 // - nothing is deleted when another title is in the same folder, or in one
 //   inside it. That title has to be found before, since it is not reported;
@@ -22,7 +23,7 @@ import { REASON_TEXT, SERVICE_NAMES } from '@src/lib/arr/errors'
 import { folderOf } from '@src/lib/arr/folders'
 import { ArrError, arrRequest, readArrConfig, type ArrConfig } from '@src/lib/arr/http'
 import { deleteMovie, listMovies, movieDownload } from '@src/lib/arr/radarr'
-import { logArrActivity } from '@src/lib/arr/requestLog'
+import { findDelete, logArrActivity, recordFolderGone, type DeleteDetail } from '@src/lib/arr/requestLog'
 import { asRecords, finiteNumber, isRecord, type ArrRecord } from '@src/lib/arr/resources'
 import { deleteSeries, listSeries, seriesDownload } from '@src/lib/arr/sonarr'
 import { serviceForMediaType, type ArrService } from '@src/lib/arr/types'
@@ -33,8 +34,10 @@ import type { LibraryTitle } from './types'
 
 const log = createLogger('Admin.Library')
 
-/** How long to watch for the folder to go. A long show is thousands of files. */
-const WATCH_FOR_MS = 30_000
+/** How long one request watches for a folder to go. The page asks again for as long as it takes. */
+const WATCH_FOR_MS = 20_000
+/** How far back a delete may lie and still be watched. */
+const WATCHABLE_MS = 24 * 60 * 60 * 1000
 const LOOK_EVERY_MS = 1_500
 
 const PROTECTED_TEXT: Record<Protection, string> = {
@@ -157,7 +160,7 @@ async function check(keys: string[]): Promise<Checked[]> {
   return mapWithConcurrency(keys, 6, async (key): Promise<Checked> => {
     const title = byKey.get(key) ?? null
     if (!title) return { title, problem: 'It is no longer in the library.' }
-    if (title.deleted) return { title, problem: 'Its files are already deleted.' }
+    if (title.deleted) return { title, problem: 'Its files are deleted, or being deleted right now.' }
     const why = protectedBecause(title, now)
     if (why) return { title, problem: PROTECTED_TEXT[why] }
 
@@ -211,33 +214,46 @@ export async function checkRemovals(keys: string[]): Promise<RemovalCheck[]> {
   })
 }
 
-/** Watches for a title's folder to go. False when it is still there, or can't be looked for, at the end. */
-async function folderGoes({ state, holding, title, siblings }: Cleared): Promise<boolean> {
-  const parent = parentOf(holding.path)
+export type RemovalResult =
+  | { status: 'deleted' }
+  /** Radarr or Sonarr let go of it and its folder is still there: ask watchTitle again. */
+  | { status: 'deleting' }
+  /** Nothing says whether it is deleted. */
+  | { status: 'unconfirmed'; problem: string }
+  | { status: 'refused'; problem: string }
+
+/** Watches for a while for the folder of a title deleted here to go. */
+export async function watchTitle(key: string): Promise<RemovalResult> {
+  const split = key.indexOf(':')
+  const folder = key.slice(split + 1)
+  const record = await findDelete(key.slice(0, split) === 'tv' ? 'tv' : 'movie', folder, new Date(Date.now() - WATCHABLE_MS))
+  if (!record?.detail.parent) return { status: 'unconfirmed', problem: 'There is no record of deleting it.' }
+  const { service, detail } = record
+  if (detail.folderGone) return { status: 'deleted' }
+  const resolved = readArrConfig(service)
+  if ('missing' in resolved) return { status: 'unconfirmed', problem: `${SERVICE_NAMES[service]} isn’t set up on this server.` }
+
   const until = Date.now() + WATCH_FOR_MS
   while (Date.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, LOOK_EVERY_MS))
     // No answer this time is no news: look again
-    const folders = await foldersIn(state.config, parent).catch(() => null)
-    if (!folders || folders.includes(title.originalTitle)) continue
+    const folders = await foldersIn(resolved.config, detail.parent).catch(() => null)
+    if (!folders || folders.includes(folder)) continue
     // An unreadable folder lists as an empty one: believe that only when nothing was beside this title
-    if (folders.length > 0 || siblings === 1) return true
+    if (folders.length === 0 && detail.siblings !== 1) continue
+    await recordFolderGone(record)
+    log.info({ service, key }, 'Library: a title’s folder is gone')
+    return { status: 'deleted' }
   }
-  return false
+  return { status: 'deleting' }
 }
 
-export type RemovalResult =
-  | { status: 'deleted'; bytes: number }
-  /** Radarr or Sonarr let go of it, but its folder was still there when we stopped looking. */
-  | { status: 'unconfirmed'; problem: string }
-  | { status: 'refused'; problem: string }
-
-/** Deletes one title's files, after checking it again, and waits to see its folder go. */
+/** Deletes one title's files, after checking it again, and watches for a while for its folder to go. */
 export async function removeTitle(key: string, actor: { userId: string; userName: string }): Promise<RemovalResult> {
   const [cleared] = await check([key])
   if ('problem' in cleared) return { status: 'refused', problem: cleared.problem }
 
-  const { title, state, holding } = cleared
+  const { title, state, holding, siblings } = cleared
   const { service, config } = state
   const name = SERVICE_NAMES[service]
   const bytes = sizeOf(cleared)
@@ -256,21 +272,21 @@ export async function removeTitle(key: string, actor: { userId: string; userName
     return { status: 'refused', problem: `${name} wouldn’t delete it${reason ? `: ${REASON_TEXT[reason]}` : ''}.` }
   }
 
-  const folderGone = await folderGoes(cleared)
+  const detail: DeleteDetail = {
+    title: title.title,
+    folder: title.originalTitle,
+    bytes,
+    libraryId: title.id,
+    parent: parentOf(holding.path),
+    siblings,
+    folderGone: false,
+  }
   await logArrActivity({
     kind: 'delete',
     actor,
     ref: { mediaType: title.kind, tmdbId: holding.tmdbId ?? title.tmdbId },
     service,
-    detail: { title: title.title, folder: title.originalTitle, bytes, libraryId: title.id, folderGone },
+    detail: { ...detail },
   })
-  if (folderGone) {
-    log.info(facts, 'Library: a title’s folder is gone')
-    return { status: 'deleted', bytes }
-  }
-  log.warn(facts, 'Library: a deleted title’s folder is still there')
-  return {
-    status: 'unconfirmed',
-    problem: `${name} let go of it, but its folder is still there. If it stays, delete the folder on the server by hand.`,
-  }
+  return watchTitle(key)
 }

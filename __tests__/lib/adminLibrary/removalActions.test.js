@@ -6,13 +6,15 @@
  */
 const mockCheck = jest.fn()
 const mockRemove = jest.fn()
+const mockWatch = jest.fn()
 jest.mock('@src/lib/roles/gates', () => ({ adminGate: { action: async () => ({ id: 'a1', name: 'An Admin' }) } }))
 jest.mock('@src/lib/adminLibrary/removal', () => ({
   checkRemovals: (keys) => mockCheck(keys),
   removeTitle: (...args) => mockRemove(...args),
+  watchTitle: (key) => mockWatch(key),
 }))
 
-const { checkRemovalsAction, deleteTitleAction } = require('@src/lib/adminLibrary/removalActions')
+const { checkRemovalsAction, deleteTitleAction, watchTitleAction } = require('@src/lib/adminLibrary/removalActions')
 
 beforeEach(() => {
   mockCheck.mockReset()
@@ -34,7 +36,9 @@ test.each([
   ['a kind with no title', 'tv:'],
 ])('refuses to delete %s', async (_name, key) => {
   await expect(deleteTitleAction(key)).rejects.toThrow('Not a library title.')
+  await expect(watchTitleAction(key)).rejects.toThrow('Not a library title.')
   expect(mockRemove).not.toHaveBeenCalled()
+  expect(mockWatch).not.toHaveBeenCalled()
 })
 
 test('refuses to check more than the page can tick', async () => {

@@ -126,6 +126,6 @@ test('a title whose files were deleted here says so until a sync drops it', asyn
   const [heat, other] = await listLibraryTitles()
   mockDocs.ArrRequests = []
   expect(heat).toMatchObject({ deleted: true, tmdbId: 949 })
-  expect(heat.notes[0]).toBe('Files deleted: it leaves the library at the next sync')
+  expect(heat.notes[0]).toBe('Deleted: it leaves the library once its files are gone and a sync has run')
   expect(other).toMatchObject({ deleted: false, tmdbId: null })
 })

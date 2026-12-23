@@ -17,10 +17,19 @@ jest.mock('axios', () => ({
 jest.mock('server-only', () => ({}))
 let mockLibrary = []
 jest.mock('@src/lib/adminLibrary/titles', () => ({ listLibraryTitles: async () => mockLibrary }))
-const mockRecord = jest.fn(async () => {})
-jest.mock('@src/lib/arr/requestLog', () => ({ logArrActivity: (...args) => mockRecord(...args) }))
+let mockStored = null
+const mockRecord = jest.fn(async ({ service, detail }) => {
+  mockStored = { _id: 'r1', service, detail: { ...detail } }
+})
+jest.mock('@src/lib/arr/requestLog', () => ({
+  logArrActivity: (...args) => mockRecord(...args),
+  findDelete: async (_kind, folder) => (mockStored?.detail.folder === folder ? mockStored : null),
+  recordFolderGone: async (record) => {
+    record.detail.folderGone = true
+  },
+}))
 
-const { checkRemovals, removeTitle } = require('@src/lib/adminLibrary/removal')
+const { checkRemovals, removeTitle, watchTitle } = require('@src/lib/adminLibrary/removal')
 
 const GB = 1e9
 const ACTOR = { userId: 'admin-1', userName: 'An Admin' }
@@ -94,6 +103,7 @@ beforeEach(() => {
   resetServices()
   mockLibrary = [title('movie', 'Heat'), title('tv', 'Dark')]
   mockRecord.mockClear()
+  mockStored = null
   mockRequest.mockReset().mockImplementation(async (request) => {
     const body = answer(request)
     return { data: body === null ? '' : JSON.stringify(body) }
@@ -130,7 +140,7 @@ describe('the check', () => {
 describe('refuses to delete', () => {
   test.each([
     ['a title that left the library', () => { mockLibrary = [] }, 'It is no longer in the library.'],
-    ['one already deleted', () => { mockLibrary = [title('movie', 'Heat', { deleted: true })] }, 'Its files are already deleted.'],
+    ['one already deleted', () => { mockLibrary = [title('movie', 'Heat', { deleted: true })] }, 'Its files are deleted, or being deleted right now.'],
     ['one kept since', () => { mockLibrary = [title('movie', 'Heat', { kept: true })] }, 'You keep it.'],
     ['one put on a watchlist since', () => { mockLibrary = [title('movie', 'Heat', { onWatchlist: true })] }, 'It is on a watchlist.'],
     ['one someone is watching', () => { mockLibrary = [title('movie', 'Heat', { lastWatchedAt: Date.now(), viewers: 1 })] }, 'Someone watched it in the last 6 months.'],
@@ -155,7 +165,7 @@ describe('refuses to delete', () => {
 
 describe('a delete', () => {
   test('removes a movie with its files, keeps collections from adding it back, and sees the folder go', async () => {
-    await expect(remove('movie:Heat')).resolves.toEqual({ status: 'deleted', bytes: 60 * GB })
+    await expect(remove('movie:Heat')).resolves.toEqual({ status: 'deleted' })
     expect(deletes()).toHaveLength(1)
     expect(deletes()[0]).toMatchObject({
       url: 'http://radarr.test:7878/api/v3/movie/11',
@@ -165,23 +175,35 @@ describe('a delete', () => {
     expect(mockRecord).toHaveBeenCalledTimes(1)
     expect(mockRecord).toHaveBeenCalledWith({
       kind: 'delete', actor: ACTOR, ref: { mediaType: 'movie', tmdbId: 1 }, service: 'radarr',
-      detail: { title: 'Heat, shown', folder: 'Heat', bytes: 60 * GB, libraryId: 'id-Heat', folderGone: true },
+      detail: { title: 'Heat, shown', folder: 'Heat', bytes: 60 * GB, libraryId: 'id-Heat', parent: '/media/movies/', siblings: 2, folderGone: false },
     })
+    expect(mockStored.detail.folderGone).toBe(true)
   })
 
   test('removes a show in Sonarr', async () => {
-    await expect(remove('tv:Dark')).resolves.toEqual({ status: 'deleted', bytes: 90 * GB })
+    await expect(remove('tv:Dark')).resolves.toEqual({ status: 'deleted' })
     expect(deletes()[0]).toMatchObject({
       url: 'http://sonarr.test:8989/api/v3/series/21',
       params: { deleteFiles: true, addImportListExclusion: true },
     })
   })
 
-  test('does not call it deleted while the folder is still there', async () => {
+  test('that takes minutes is still deleting until its folder is gone', async () => {
     services.folderGoes = 'never'
-    const result = await remove('movie:Heat')
-    expect(result).toMatchObject({ status: 'unconfirmed', problem: expect.stringMatching(/its folder is still there/) })
-    expect(mockRecord.mock.calls[0][0].detail.folderGone).toBe(false)
+    await expect(remove('movie:Heat')).resolves.toEqual({ status: 'deleting' })
+    expect(mockStored.detail.folderGone).toBe(false)
+
+    services.folderGoes = 'later'
+    const watching = watchTitle('movie:Heat')
+    await jest.advanceTimersByTimeAsync(60_000)
+    await expect(watching).resolves.toEqual({ status: 'deleted' })
+    expect(mockStored.detail.folderGone).toBe(true)
+    expect(deletes()).toHaveLength(1)
+  })
+
+  test('that was never asked for can’t be watched', async () => {
+    await expect(watchTitle('movie:Other')).resolves.toMatchObject({ status: 'unconfirmed' })
+    expect(mockRequest).not.toHaveBeenCalled()
   })
 
   test('does not take a folder that can’t be read for an empty one', async () => {
@@ -190,7 +212,7 @@ describe('a delete', () => {
       if (services.deleted && request.url.endsWith('/filesystem')) body.directories = []
       return { data: body === null ? '' : JSON.stringify(body) }
     })
-    await expect(remove('movie:Heat')).resolves.toMatchObject({ status: 'unconfirmed' })
+    await expect(remove('movie:Heat')).resolves.toEqual({ status: 'deleting' })
   })
 
   test('believes an empty folder when the title was the only one in it', async () => {
