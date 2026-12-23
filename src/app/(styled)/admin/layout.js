@@ -109,8 +109,9 @@ export default function AdminLayout({ children }) {
           <AdminSidebar />
         </div>
 
-        <div className="lg:pl-72">
-          <div className="sticky top-0 z-40 flex h-16 shrink-0 items-center gap-x-4 border-b border-gray-200 bg-white px-4 shadow-sm sm:gap-x-6 sm:px-6 lg:px-8">
+        {/* Clear of the red status bar while it shows (StatusBannerClient.jsx) */}
+        <div className="pt-[var(--system-bar-height,0px)] lg:pl-72">
+          <div className="sticky top-[var(--system-bar-height,0px)] z-40 flex h-16 shrink-0 items-center gap-x-4 border-b border-gray-200 bg-white px-4 shadow-sm sm:gap-x-6 sm:px-6 lg:px-8">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
