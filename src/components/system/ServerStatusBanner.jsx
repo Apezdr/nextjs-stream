@@ -1,6 +1,6 @@
 import { connection } from 'next/server';
 import { getSession } from '@src/lib/cachedAuth';
-import { getProcessedSystemStatus } from '@src/utils/getProcessedSystemStatus';
+import { getSystemStatusFor } from '@src/utils/getProcessedSystemStatus';
 import StatusBannerClient from './StatusBannerClient';
 
 /**
@@ -41,7 +41,8 @@ export default async function ServerStatusBanner() {
     // Normal production logic
     let statusData;
     try {
-      statusData = await getProcessedSystemStatus();
+      // A drive that is filling up shows a banner to admins only
+      statusData = await getSystemStatusFor(session.user);
     } catch (error) {
       console.error('Error fetching system status in banner:', error);
       return null;

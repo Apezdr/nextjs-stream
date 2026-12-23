@@ -3,6 +3,8 @@ import { getWebhookIdForServer } from '@src/utils/webhookServer'
 import { httpGet } from '@src/lib/httpHelper'
 import { getLatestSystemStatus, getSystemStatusMessage } from '@src/utils/admin_utils'
 import { formatServerLabel } from '@src/utils/serverLabel'
+import { isAdminUser } from '@src/lib/roles/rules'
+import { memberServerStatus } from './memberServerStatus'
 
 const SERVER_ENDPOINT = '/api/system-status'
 const DEFAULTS = {
@@ -13,7 +15,8 @@ const DEFAULTS = {
     http2: true,
     retry: { limit: 2, baseDelay: 200 },
   },
-  // The result is the same for every user, and each computation probes every
+  // The result is the same for every user (getSystemStatusFor narrows it after
+  // this cache), and each computation probes every
   // file server and reads Mongo. Every signed-in tab polls system-status
   // every 30 s and the (styled) layout's banner calls this on every render,
   // so one computation serves all of them for this long.
@@ -89,6 +92,19 @@ async function fetchOneStatus(server) {
   return buildStatus(server, data, resp)
 }
 
+/** The whole status from its servers: the worst level (see LEVELS for where 'unknown' ranks) and what to say about it. */
+function summarize(servers, updatedAt) {
+  const level = servers.reduce(
+    (worst, server) => (LEVELS.indexOf(server.level || 'normal') > LEVELS.indexOf(worst) ? server.level : worst),
+    'normal'
+  )
+  return {
+    overall: { level, message: getSystemStatusMessage(level, servers), updatedAt },
+    servers,
+    hasActiveIncidents: servers.some((server) => server.isIncidentActive),
+  }
+}
+
 let cachedStatus = null // { value, expiresAt }
 let inFlight = null
 
@@ -112,6 +128,19 @@ export async function getProcessedSystemStatus() {
       })
   }
   return inFlight
+}
+
+/**
+ * The status one signed-in user is told. An admin gets all of it. Anyone else
+ * hears nothing about drives (memberServerStatus.js): a drive filling up is the
+ * admin's to deal with, and slows nothing down for a viewer.
+ *
+ * @param {import('@src/lib/roles/rules').AccessUser} user
+ */
+export async function getSystemStatusFor(user) {
+  const status = await getProcessedSystemStatus()
+  if (isAdminUser(user)) return status
+  return summarize(status.servers.map(memberServerStatus), status.overall?.updatedAt)
 }
 
 async function computeProcessedSystemStatus() {
@@ -202,24 +231,7 @@ async function computeProcessedSystemStatus() {
       return serverStatus
     })
 
-    // Pick the worst level (see LEVELS for where 'unknown' ranks)
-    const worst = merged.reduce(
-      (w, s) => (LEVELS.indexOf(s.level || 'normal') > LEVELS.indexOf(w) ? s.level : w),
-      'normal'
-    )
-    
-    // Count active incidents across all sources
-    const activeIncidentCount = merged.filter(s => s.isIncidentActive).length
-
-    return {
-      overall: {
-        level: worst,
-        message: getSystemStatusMessage(worst, merged),
-        updatedAt: new Date().toISOString(),
-      },
-      servers: merged,
-      hasActiveIncidents: activeIncidentCount > 0,
-    }
+    return summarize(merged, new Date().toISOString())
 
   } catch (err) {
     console.error('Error getting processed system status:', err)
