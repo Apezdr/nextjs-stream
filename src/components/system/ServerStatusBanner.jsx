@@ -35,7 +35,8 @@ export default async function ServerStatusBanner() {
       message: 'System resources are under increased load due to high user activity. Performance monitoring is active.',
       isIncidentActive: true,
       incidentStartedAt: '2026-01-31T02:05:00.000Z', // Static incident time for dev
-      serverId: 'server2'
+      serverId: 'server2',
+      isExample: true // the live status doesn't take its place while it is normal
     };
   } else {
     // Normal production logic
@@ -57,7 +58,11 @@ export default async function ServerStatusBanner() {
     const worstLevel = statusData.overall?.level || 'normal';
     
     if (worstLevel === 'normal') {
-      return null;
+      // A server that missed one check may be down. The banner stays ready, and
+      // shows if the page's own checks (SystemStatusContext) miss it too.
+      return statusData.servers.some((server) => server.checkMissed)
+        ? <StatusBannerClient status={{ level: 'normal' }} />
+        : null;
     }
     
     const statusLevels = ['normal', 'elevated', 'heavy', 'critical'];
