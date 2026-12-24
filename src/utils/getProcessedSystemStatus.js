@@ -21,13 +21,28 @@ const DEFAULTS = {
   // every 30 s and the (styled) layout's banner calls this on every render,
   // so one computation serves all of them for this long.
   CACHE_TTL: 15_000, // ms
+  // Two missed checks are in a row when they are no further apart than this,
+  // and a server's last answer stands in for one missed check for as long.
+  // Open tabs ask every 30 s; with nobody on the site, hours can pass between
+  // two checks, and those say nothing about each other.
+  RECENT: 2 * 60_000, // ms
 }
 
 /**
- * Worst-level ranking. `unknown` (a file server that did not answer) sits
- * above `normal` but below every load level, which is how StatusBannerClient
- * already ranks it: a load level on any server names that server, and only
- * when there is none does `unknown` become the overall level.
+ * What the checks remember. On globalThis because the build holds this module
+ * twice, for the pages (the banner) and for the API routes (the poll). With
+ * one each, both would probe the file server within the same slow second, and
+ * each would need two misses of its own.
+ * `servers`: server id -> { answer, answeredAt, missedAt }
+ */
+const STORE = Symbol.for('nextjs-stream.systemStatus')
+const memory = (globalThis[STORE] ??= { cached: null, inFlight: null, servers: new Map() })
+
+/**
+ * Worst-level ranking. `unknown` (a file server that did not answer twice in
+ * a row) sits above `normal` but below every load level, which is how
+ * StatusBannerClient already ranks it: a load level on any server names that
+ * server, and only when there is none does `unknown` become the overall level.
  */
 const LEVELS = ['normal', 'unknown', 'elevated', 'heavy', 'critical']
 
@@ -63,17 +78,41 @@ function buildStatus(server, data = null, headers = {}, error = null) {
   return result
 }
 
+/**
+ * What to say of a server that missed this check.
+ *
+ * One miss is not an outage: a file server with busy disks can take longer
+ * than SERVER_TIMEOUT once and answer the next check in milliseconds. So the
+ * first miss repeats the server's last answer, or says 'unknown' when there is
+ * no recent one, and `checkMissed` keeps it out of the overall level (see
+ * summarize). A second miss in a row is reported as unreachable.
+ */
+function missedStatus(server) {
+  const now = Date.now()
+  const known = memory.servers.get(server.id) ?? {}
+  memory.servers.set(server.id, { ...known, missedAt: now })
+
+  if (now - known.missedAt <= DEFAULTS.RECENT) {
+    return buildStatus(server, null, {}, 'Server unreachable')
+  }
+  const answer = now - known.answeredAt <= DEFAULTS.RECENT ? known.answer : buildStatus(server)
+  return { ...answer, checkMissed: true }
+}
+
 async function fetchAllStatuses(servers) {
   const tasks = servers.map((server) =>
     withTimeout(fetchOneStatus(server), DEFAULTS.SERVER_TIMEOUT, 'Server timeout')
   )
   const settled = await Promise.allSettled(tasks)
   return settled.map((r, i) => {
-    if (r.status === 'fulfilled') return r.value
+    if (r.status === 'fulfilled') {
+      memory.servers.set(servers[i].id, { answer: r.value, answeredAt: Date.now() })
+      return r.value
+    }
     // Every signed-in user receives this list, and a transport error can name
     // the internal endpoint (host and port). The reason stays in the log.
     console.warn(`System status: ${servers[i].id} did not answer:`, r.reason?.message)
-    return buildStatus(servers[i], null, {}, 'Server unreachable')
+    return missedStatus(servers[i])
   })
 }
 
@@ -94,19 +133,18 @@ async function fetchOneStatus(server) {
 
 /** The whole status from its servers: the worst level (see LEVELS for where 'unknown' ranks) and what to say about it. */
 function summarize(servers, updatedAt) {
-  const level = servers.reduce(
+  // One missed check and no earlier answer: nothing to warn about yet
+  const known = servers.filter((server) => !(server.checkMissed && server.level === 'unknown'))
+  const level = known.reduce(
     (worst, server) => (LEVELS.indexOf(server.level || 'normal') > LEVELS.indexOf(worst) ? server.level : worst),
     'normal'
   )
   return {
-    overall: { level, message: getSystemStatusMessage(level, servers), updatedAt },
+    overall: { level, message: getSystemStatusMessage(level, known), updatedAt },
     servers,
     hasActiveIncidents: servers.some((server) => server.isIncidentActive),
   }
 }
-
-let cachedStatus = null // { value, expiresAt }
-let inFlight = null
 
 /**
  * Gets processed system status with proper incident handling
@@ -116,18 +154,18 @@ let inFlight = null
  * @returns {Promise<Object>} Processed system status data
  */
 export async function getProcessedSystemStatus() {
-  if (cachedStatus && Date.now() < cachedStatus.expiresAt) return cachedStatus.value
-  if (!inFlight) {
-    inFlight = computeProcessedSystemStatus()
+  if (memory.cached && Date.now() < memory.cached.expiresAt) return memory.cached.value
+  if (!memory.inFlight) {
+    memory.inFlight = computeProcessedSystemStatus()
       .then((value) => {
-        cachedStatus = { value, expiresAt: Date.now() + DEFAULTS.CACHE_TTL }
+        memory.cached = { value, expiresAt: Date.now() + DEFAULTS.CACHE_TTL }
         return value
       })
       .finally(() => {
-        inFlight = null
+        memory.inFlight = null
       })
   }
-  return inFlight
+  return memory.inFlight
 }
 
 /**

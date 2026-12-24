@@ -135,7 +135,13 @@ export default function StatusBannerClient({ status: initialStatus }) {
       }
     }
     
-    // No status issues, use initial status
+    // The server answered and nothing is wrong (any more): the status the page
+    // loaded with is over. Without `updatedAt` this is the context's
+    // placeholder, before the first answer.
+    if (freshStatus?.overall?.updatedAt && !initialStatus.isExample) {
+      return { level: 'normal' };
+    }
+
     return initialStatus;
   }, [contextStatus, initialStatus]);
   
@@ -150,8 +156,9 @@ export default function StatusBannerClient({ status: initialStatus }) {
     dispatchBanner({ type: 'levelChanged', level: status.level });
   }
 
-  // Derive visibility: not dismissed (critical status forces visibility through reset above)
-  const visible = !dismissed;
+  // Derive visibility: something to say, and not dismissed (critical status
+  // forces visibility through reset above)
+  const visible = !dismissed && status.level !== 'normal';
 
   // Publish where a top-anchored banner ends, so other fixed UI can sit clear
   // of it instead of guessing a clearance. The casting chip is the first
