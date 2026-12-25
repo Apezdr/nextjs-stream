@@ -29,6 +29,8 @@ export interface ClipContext {
   /** Runs before every request; throws to give the clip up. */
   keep: () => Promise<void>
   wait: (ms: number) => Promise<void>
+  /** Whether a busy transcoder is waited for. Without, the first busy answer ends the clip. */
+  patient: boolean
 }
 
 /**
@@ -130,12 +132,13 @@ function resolveAll(found: string[], base: string): string[] | null {
  * Only the clip's own origin is ever asked: nothing a playlist names elsewhere,
  * and no redirect.
  */
-async function askTranscoder(masterUrl: string, { keep, wait }: ClipContext): Promise<Outcome> {
+async function askTranscoder(masterUrl: string, { keep, wait, patient }: ClipContext): Promise<Outcome> {
+  const maxWaits = patient ? MAX_WAITS : 0
   const patiently = async (method: 'GET' | 'HEAD', url: string): Promise<Answer> => {
     for (let waits = 0; ; waits++) {
       await keep()
       const answer = await ask(method, url, 'error')
-      if (answer.status !== 429 || waits === MAX_WAITS) return answer
+      if (answer.status !== 429 || waits === maxWaits) return answer
       await wait(retryAfterMs(answer.retryAfter))
     }
   }

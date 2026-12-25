@@ -74,7 +74,7 @@ const restart = () => {
 
 const wait = jest.fn(async () => {})
 const run = () => runClipWarmUp({ wait })
-const NOTHING = { skipped: null, made: 0, fresh: 0, failed: 0, left: 0 }
+const NOTHING = { skipped: null, made: 0, fresh: 0, failed: 0, busy: 0, left: 0 }
 
 beforeEach(async () => {
   jest.clearAllMocks()
@@ -342,19 +342,37 @@ describe('a clip that cannot be made', () => {
 })
 
 describe('a busy transcoder', () => {
-  it('is left for the next run after a few tries, with every other clip it would make', async () => {
+  const always429 = () => Array.from({ length: 1000 }, () => 429)
+
+  it('is waited for once a run, and what it did not make is left for the next, however soon that comes', async () => {
     mockBanners.all = [onTranscoder('a'), onTranscoder('b'), onProcessor('c')]
     answers['s:a'] = Array.from({ length: 5 }, () => 429)
+    answers['s:b'] = [429]
 
-    expect(await run()).toEqual({ ...NOTHING, made: 1, left: 2 })
+    expect(await run()).toEqual({ ...NOTHING, made: 1, busy: 2 })
     expect(wait).toHaveBeenCalledTimes(4)
-    // The processor has room of its own
-    expect(asked).toEqual(['t:a', 'p:c'])
+    expect(asked).toEqual(['t:a', 't:b', 'p:c'])
 
-    // And the next run starts with what was left, however soon it comes
     asked = []
     expect(await run()).toEqual({ ...NOTHING, made: 2, fresh: 1 })
     expect(asked).toEqual(['t:a', 't:b'])
+  })
+
+  it('still has the clips it made before used, though a new one never gets its turn', async () => {
+    mockBanners.all = [onTranscoder('b'), onTranscoder('c')]
+    await run()
+    mockBanners.all = [onTranscoder('new'), onTranscoder('b'), onTranscoder('c')]
+    answers['s:new'] = always429()
+
+    for (let beat = 0; beat < 3; beat++) {
+      jest.setSystemTime(Date.now() + RUN_EVERY_MS)
+      asked = []
+      segments = []
+      // Made already, so they need no room and answer at once
+      expect(await run()).toEqual({ ...NOTHING, made: 2, busy: 1 })
+      expect(asked).toEqual(['t:new', 't:b', 't:c'])
+      expect(segments.slice(-2)).toEqual(['b', 'c'])
+    }
   })
 })
 

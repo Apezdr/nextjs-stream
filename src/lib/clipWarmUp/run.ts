@@ -55,7 +55,9 @@ export type WarmUpSummary = {
   fresh: number
   /** Clips that could not be made; asked for again once no longer fresh */
   failed: number
-  /** Clips left for the next run: the transcoder was busy, or this run had enough */
+  /** Clips left because their transcoder had no room; worth another look soon (schedule.ts) */
+  busy: number
+  /** Clips past what one run makes, left for the next */
   left: number
 }
 
@@ -135,9 +137,13 @@ async function warmUp(work: HeldWork, wait: (ms: number) => Promise<void>, summa
     log.warn({ due: due.length, limit: MAX_CLIPS_PER_RUN }, 'More banner clips than one run makes; the rest wait for the next')
   }
 
-  /** The origins of the transcoders with no room for clips: their others are not asked for in this run. */
+  /**
+   * The origins of the transcoders that had no room for a clip, for all the
+   * waiting this run does. Their other clips are asked for once each, without
+   * waiting: one that is already made needs no room, and has to be used to be kept.
+   */
   const busy = new Set<string>()
-  const clipContext = { keep: () => work.keep(), wait }
+  const keep = () => work.keep()
 
   const noteAsked = async (url: string) => {
     const key = clipKey(url)
@@ -147,8 +153,7 @@ async function warmUp(work: HeldWork, wait: (ms: number) => Promise<void>, summa
 
   const askTranscoder = async (movie: BannerMovie, url: string): Promise<Outcome> => {
     const { origin } = new URL(url)
-    if (busy.has(origin)) return { result: 'busy' }
-    const outcome = await makeClip({ url, source: 'transcoder' }, clipContext)
+    const outcome = await makeClip({ url, source: 'transcoder' }, { keep, wait, patient: !busy.has(origin) })
     const { result, detail } = outcome
     if (result === 'busy') {
       busy.add(origin)
@@ -181,7 +186,7 @@ async function warmUp(work: HeldWork, wait: (ms: number) => Promise<void>, summa
       if (clip?.source !== 'processor') return outcome
     }
 
-    const outcome = await makeClip(clip, clipContext)
+    const outcome = await makeClip(clip, { keep, wait, patient: true })
     // Asked for, whatever came of it: one that fails is not tried again after every sync
     await noteAsked(clip.url)
     if (outcome.result === 'failed') {
@@ -194,7 +199,7 @@ async function warmUp(work: HeldWork, wait: (ms: number) => Promise<void>, summa
     const outcome = await make(movie)
     if (outcome?.result === 'made') summary.made += 1
     else if (outcome?.result === 'failed') summary.failed += 1
-    else if (outcome?.result === 'busy') summary.left += 1
+    else if (outcome?.result === 'busy') summary.busy += 1
   }
 
   return complete ? onBanners : undefined
@@ -207,7 +212,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => void setTimeout(res
  * and left for the next one.
  */
 export async function runClipWarmUp({ wait = pause } = {}): Promise<WarmUpSummary> {
-  const summary: WarmUpSummary = { skipped: null, made: 0, fresh: 0, failed: 0, left: 0 }
+  const summary: WarmUpSummary = { skipped: null, made: 0, fresh: 0, failed: 0, busy: 0, left: 0 }
   const startedAt = Date.now()
   try {
     const work = await takeWork()
@@ -223,7 +228,7 @@ export async function runClipWarmUp({ wait = pause } = {}): Promise<WarmUpSummar
     if (error instanceof LeaseLost) log.warn('Another process took over the clip warm-up; this one stopped')
     else log.error({ error: messageOf(error) }, 'The clip warm-up stopped; the next run takes it up')
   }
-  if (summary.made > 0 || summary.failed > 0 || summary.left > 0) {
+  if (summary.made > 0 || summary.failed > 0 || summary.busy > 0 || summary.left > 0) {
     log.info({ ...summary, ms: Date.now() - startedAt }, 'Banner clips made ready')
   }
   return summary

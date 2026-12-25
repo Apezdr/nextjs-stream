@@ -13,12 +13,12 @@ jest.mock('@src/lib/logger', () => ({
 jest.mock('@src/lib/clipWarmUp/run', () => ({ runClipWarmUp: jest.fn() }))
 jest.mock('@src/lib/mongodb', () => ({ __esModule: true, default: Promise.resolve({}) }))
 
-const { AFTER_SYNC_MS, FIRST_RUN_MS, RUN_EVERY_MS, startClipWarmUps } = require('@src/lib/clipWarmUp/schedule')
+const { AFTER_BUSY_MS, AFTER_SYNC_MS, FIRST_RUN_MS, RUN_EVERY_MS, startClipWarmUps } = require('@src/lib/clipWarmUp/schedule')
 const { SOON, requestClipWarmUp } = require('@src/lib/clipWarmUp/request')
 const { LEASE_MS } = require('@src/lib/clipWarmUp/record')
 
 const settled = () => new Promise((resolve) => setImmediate(resolve))
-const DONE = { skipped: null, made: 0, fresh: 0, failed: 0, left: 0 }
+const DONE = { skipped: null, made: 0, fresh: 0, failed: 0, busy: 0, left: 0 }
 
 let once
 let every
@@ -77,7 +77,48 @@ it('looks again when another run had the work, once its lease can have run out',
   expect(once).toHaveLength(1)
 })
 
-it('does not look again where no TV device is in use', async () => {
+it('looks again before long when a transcoder had no room, for as long as it has none', async () => {
+  startClipWarmUps(timers, run)
+  const [first] = once
+  once = []
+  run.mockResolvedValueOnce({ ...DONE, busy: 1 }).mockResolvedValueOnce({ ...DONE, busy: 1 })
+
+  await fire(first)
+  await fire(once[0])
+  await fire(once[1])
+  expect(once.map(({ ms }) => ms)).toEqual([AFTER_BUSY_MS, AFTER_BUSY_MS])
+  expect(run).toHaveBeenCalledTimes(3)
+  expect(AFTER_BUSY_MS).toBeLessThan(RUN_EVERY_MS / 4)
+})
+
+it('a sync does not wait for a later look that is already planned, and that one then does nothing', async () => {
+  const clock = jest.spyOn(Date, 'now')
+  const at = (minutes) => clock.mockReturnValue(minutes * 60_000)
+  at(0)
+  startClipWarmUps(timers, run)
+  const [first] = once
+  once = []
+  run.mockResolvedValueOnce({ ...DONE, busy: 1 })
+  await fire(first)
+
+  at(5)
+  requestClipWarmUp()
+  expect(once.map(({ ms }) => ms)).toEqual([AFTER_BUSY_MS, AFTER_SYNC_MS])
+  // Still busy a minute later: the look after that replaces the first one
+  run.mockResolvedValueOnce({ ...DONE, busy: 1 })
+  at(6)
+  await fire(once[1])
+  expect(run).toHaveBeenCalledTimes(2)
+  at(15)
+  await fire(once[0])
+  expect(run).toHaveBeenCalledTimes(2)
+  at(21)
+  await fire(once[2])
+  expect(run).toHaveBeenCalledTimes(3)
+  clock.mockRestore()
+})
+
+it('does not look again where no TV has the app in use', async () => {
   startClipWarmUps(timers, run)
   const [first] = once
   once = []
