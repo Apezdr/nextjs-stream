@@ -88,9 +88,18 @@ export function titleLines(session) {
 }
 
 /**
+ * Work the transcoder does only when no viewer needs the encoder, such as a preview clip. A
+ * transcoder older than priorities reports none: all its work is ordinary.
+ */
+export function isLowPriority(session) {
+  return session?.priority === 'low'
+}
+
+/**
  * Sessions grouped per title: `[{ key, lead, playheads, audio, viewers }]`.
  * `playheads` are the video and copy sessions (one per playhead), `audio` the audio renditions
- * encoding alongside. Groups with a waiting viewer come first, then the oldest.
+ * encoding alongside. Groups with a waiting viewer come first, then the oldest. Low-priority work
+ * that is behind keeps no viewer waiting.
  */
 export function groupSessions(sessions) {
   const groups = new Map()
@@ -101,7 +110,7 @@ export function groupSessions(sessions) {
     if (s.kind === 'audio') g.audio.push(s)
     else g.playheads.push(s)
   }
-  const waiting = (g) => g.playheads.some((p) => p.ahead < 0 || p.head < 0)
+  const waiting = (g) => g.playheads.some((p) => !isLowPriority(p) && (p.ahead < 0 || p.head < 0))
   const oldest = (g) => Math.max(0, ...[...g.playheads, ...g.audio].map((s) => s.age_ms ?? 0))
   return [...groups.values()]
     .map((g) => ({ ...g, lead: g.playheads[0] ?? g.audio[0], playheads: withRoles(g.playheads, g.viewers) }))
@@ -112,14 +121,18 @@ export function groupSessions(sessions) {
  * Which playhead the viewer is on. The player keeps fetching from the one it is playing, so the
  * most recently served (lowest `idle_ms`) is current; the others are slots the transcoder kept
  * after a seek, so a jump back does not start cold. Role: `watching` (someone is on it),
- * `current` (no viewer known), `parked`.
+ * `current` (no viewer known), `parked`, or `background` for low-priority work, which can run
+ * beside a viewer of the same title and is neither theirs nor a slot they left.
  */
 function withRoles(playheads, viewers) {
   if (playheads.length === 0) return playheads
-  const current = playheads.reduce((best, p) => ((p.idle_ms ?? Infinity) < (best.idle_ms ?? Infinity) ? p : best))
+  const current = playheads
+    .filter((p) => !isLowPriority(p))
+    .reduce((best, p) => (best && (best.idle_ms ?? Infinity) <= (p.idle_ms ?? Infinity) ? best : p), null)
   const lead = viewers?.length ? 'watching' : 'current'
+  const roleOf = (p) => (isLowPriority(p) ? 'background' : p === current ? lead : 'parked')
   return playheads
-    .map((p) => ({ ...p, role: p === current ? lead : 'parked' }))
+    .map((p) => ({ ...p, role: roleOf(p) }))
     .sort((a, b) => Number(a.role === 'parked') - Number(b.role === 'parked') || a.id - b.id)
 }
 
