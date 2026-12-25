@@ -1,7 +1,8 @@
 // src/lib/clipWarmUp/schedule.ts
 // When the banner's clips are made ready (run.ts): shortly after the server
-// starts, every few hours, and soon after a sync changed movies
-// (request.ts, called by the post-sync revalidation route).
+// starts, every few hours, soon after a sync changed movies (request.ts, called
+// by the post-sync revalidation route), and again before long when a transcoder
+// had no room.
 //
 // The timer is only a heartbeat. What is due and who is on it are in the
 // database (record.ts), so a restart loses nothing and two server processes
@@ -25,6 +26,12 @@ export const RUN_EVERY_MS = 4 * 60 * 60_000
 /** After a sync changed movies: its later changes, and the banner's own refresh, are in by then. */
 export const AFTER_SYNC_MS = 60_000
 
+/**
+ * After a run that found a transcoder busy. Its room comes back when somebody
+ * stops watching, and until the clip is made its slide is skipped.
+ */
+export const AFTER_BUSY_MS = 15 * 60_000
+
 const STARTED = Symbol.for('nextjs_stream.clipWarmUpsStarted')
 
 /** Start the runs: once per process, however often Next calls register(). */
@@ -36,20 +43,24 @@ export function startClipWarmUps(
   if (store[STARTED]) return
   store[STARTED] = true
 
-  let waiting = false
+  /** When the next of the runs below is due. The earliest one asked for counts; a timer for a later one finds its time gone. */
+  let nextAt = Infinity
   const soon = (ms: number) => {
-    if (waiting) return
-    waiting = true
+    const at = Date.now() + ms
+    if (at >= nextAt) return
+    nextAt = at
     timers.once(() => {
-      waiting = false
+      if (nextAt !== at) return
+      nextAt = Infinity
       check()
     }, ms)
   }
   const check = () => {
-    void run().then(({ skipped }) => {
+    void run().then(({ skipped, busy }) => {
       // Held by a run that is still going, here or in another process, or by
       // one that was cut off: look again once its lease can have run out
       if (skipped === 'held') soon(LEASE_MS)
+      else if (busy > 0) soon(AFTER_BUSY_MS)
     })
   }
 

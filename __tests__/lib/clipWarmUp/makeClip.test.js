@@ -62,7 +62,7 @@ afterEach(() => {
   global.fetch = realFetch
 })
 
-const context = () => ({ keep: jest.fn(async () => {}), wait: jest.fn(async () => {}) })
+const context = (patient = true) => ({ keep: jest.fn(async () => {}), wait: jest.fn(async () => {}), patient })
 const fromTranscoder = (ctx = context()) => makeClip({ url: MASTER, source: 'transcoder' }, ctx)
 
 const PLAYLIST_REQUESTS = [
@@ -156,6 +156,16 @@ describe('a busy transcoder', () => {
     expect(await fromTranscoder(ctx)).toEqual({ result: 'busy', detail: 'segment: 429' })
     expect(ctx.wait).toHaveBeenCalledTimes(4)
     expect(asked.at(-1)).toBe(SEGMENT_REQUESTS[1])
+  })
+
+  it('is not waited for without patience: what is made already still answers', async () => {
+    const ctx = context(false)
+    expect(await fromTranscoder(ctx)).toEqual({ result: 'made' })
+
+    instead['/stream/a2V5/v/1/533.m4s'] = [busy('1')]
+    expect(await fromTranscoder(ctx)).toEqual({ result: 'busy', detail: 'segment: 429' })
+    expect(asked.at(-1)).toBe(SEGMENT_REQUESTS[2])
+    expect(ctx.wait).not.toHaveBeenCalled()
   })
 
   it('can be busy before every segment and still finish: each answer starts the count over', async () => {
