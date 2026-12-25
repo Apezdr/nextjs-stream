@@ -15,7 +15,7 @@ jest.mock('@src/lib/logger', () => ({
 }))
 
 import { REFUSED_FOR_MS, chooseMovieClip, rememberRefusedClip } from '@src/utils/jit/clipSource'
-import { _resetHealthCacheForTests } from '@src/utils/jit/health'
+import { _resetHealthCacheForTests, invalidateTranscoderHealthCache } from '@src/utils/jit/health'
 
 const ORIGIN = 'https://transcoder.example.com'
 const JIT = `${ORIGIN}/stream/a2V5/master.m3u8`
@@ -148,6 +148,63 @@ it('asks for the health of one transcoder once, over a list of its movies', asyn
   for (const n of [1, 2, 3]) await chooseMovieClip(movie({ jitUrl: `${ORIGIN}/stream/k${n}/master.m3u8` }))
   expect(global.fetch).toHaveBeenCalledTimes(1)
   expect(global.fetch.mock.calls[0][0]).toBe(`${ORIGIN}/health`)
+})
+
+describe('for a caller with somebody waiting (healthWithinMs)', () => {
+  const WAIT = 60
+  const answers = []
+  /** A /health that says nothing until told to. */
+  const hanging = () =>
+    jest.fn(() => new Promise((resolve) => answers.push(() => resolve(new Response(JSON.stringify({ features: FEATURES }))))))
+  const list = async () => {
+    const chosen = []
+    for (let n = 0; n < 8; n++) {
+      chosen.push(await chooseMovieClip(movie({ jitUrl: `${ORIGIN}/stream/k${n}/master.m3u8` }), { healthWithinMs: WAIT }))
+    }
+    return chosen.map(({ source }) => source)
+  }
+
+  beforeEach(() => {
+    answers.length = 0
+  })
+
+  it('a transcoder that hangs costs a whole list one short wait, and lists asked for together one probe', async () => {
+    global.fetch = hanging()
+    const startedAt = performance.now()
+    const lists = await Promise.all([list(), list(), list()])
+    const took = performance.now() - startedAt
+
+    expect(lists.flat()).toEqual(Array(24).fill('processor'))
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    // Far from eight waits, and from the 1.5 s the probe itself is given
+    expect(took).toBeLessThan(WAIT * 5)
+    answers.forEach((answer) => answer())
+  })
+
+  it('an answer that comes too late is there for the next caller', async () => {
+    global.fetch = hanging()
+    expect((await list())[0]).toBe('processor')
+    answers[0]()
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect((await list())[0]).toBe('transcoder')
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('a transcoder that answers in time makes the clip', async () => {
+    expect(await chooseMovieClip(movie(), { healthWithinMs: WAIT })).toEqual(FROM_TRANSCODER)
+  })
+
+  it('a policy that changed meanwhile is asked about afresh', async () => {
+    global.fetch = hanging()
+    await list()
+    invalidateTranscoderHealthCache()
+    const again = list()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    answers.forEach((answer) => answer())
+    expect((await again)[0]).toBe('transcoder')
+  })
 })
 
 describe('a clip the transcoder has refused', () => {

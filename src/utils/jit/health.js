@@ -200,9 +200,58 @@ export function getTranscoderFeatures(origin) {
   return cached.features
 }
 
+/** origin -> { startedAt: number, verdict: Promise<boolean> }: the probe isTranscoderHealthyWithin callers share */
+const shared = new Map()
+
+/**
+ * isTranscoderHealthy for a caller whose own answer must not be held up by it:
+ * false when the probe has no verdict `ms` after it began. The probe goes on,
+ * and what it finds is cached for the next caller. Everyone who asks meanwhile
+ * shares it and its deadline, so a list that asks for one item after another
+ * waits once, and lists asked for together send one probe.
+ *
+ * For callers with something as good to serve instead. They are not given the
+ * last verdict, which can be hours old where nobody is watching: a client keeps
+ * the links it was handed, so a transcoder that has gone since is worth asking
+ * about. Playback asks isTranscoderHealthy itself: a raw file can be worse than
+ * a short wait, and a render's probe can be aborted with its prerender, which
+ * must not decide for anyone else.
+ *
+ * @param {string} origin
+ * @param {number} ms
+ * @returns {Promise<boolean>}
+ */
+export async function isTranscoderHealthyWithin(origin, ms) {
+  const cached = cache.get(origin)
+  if (cached && cached.expiresAt > Date.now()) return cached.healthy
+
+  let probe = shared.get(origin)
+  if (!probe) {
+    const started = { startedAt: Date.now(), verdict: isTranscoderHealthy(origin) }
+    shared.set(origin, started)
+    void started.verdict.finally(() => {
+      if (shared.get(origin) === started) shared.delete(origin)
+    })
+    probe = started
+  }
+
+  const left = probe.startedAt + ms - Date.now()
+  if (left <= 0) return false
+  let timer
+  const tooLate = new Promise((resolve) => {
+    timer = setTimeout(resolve, left, false)
+  })
+  try {
+    return await Promise.race([probe.verdict, tooLate])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Drop cached liveness/capacity decisions after the queue policy changes. */
 export function invalidateTranscoderHealthCache() {
   cache.clear()
+  shared.clear() // a probe under way was judged by the old policy
 }
 
 /** Test hook — clears the module-level cache. */

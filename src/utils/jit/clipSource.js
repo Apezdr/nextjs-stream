@@ -25,7 +25,7 @@
 
 import { generateClipVideoURL } from '@src/utils/auth_utils'
 import { clipWindow } from '@src/utils/clipWindow'
-import { getTranscoderFeatures, isTranscoderHealthy } from './health'
+import { getTranscoderFeatures, isTranscoderHealthy, isTranscoderHealthyWithin } from './health'
 import { resolveJitOverride } from './overrides'
 import { getEffectiveJitServeMode } from './preference'
 
@@ -85,7 +85,7 @@ function transcoderClipUrl(jitUrl, { start, end }) {
   return url
 }
 
-async function transcoderClip(movie) {
+async function transcoderClip(movie, healthWithinMs) {
   if (!movie?.videoURL || typeof movie.jitUrl !== 'string' || !movie.jitUrl) return null
   const range = clipWindow(movie.duration)
   if (!range) return null
@@ -101,7 +101,8 @@ async function transcoderClip(movie) {
   if ((await resolveJitOverride(movie)) === 'off') return null
   if (isRefused(url.href)) return null
 
-  if (!(await isTranscoderHealthy(url.origin))) return null
+  const healthy = healthWithinMs ? isTranscoderHealthyWithin(url.origin, healthWithinMs) : isTranscoderHealthy(url.origin)
+  if (!(await healthy)) return null
   // From the verdict just returned, so the list is this transcoder's
   const features = getTranscoderFeatures(url.origin)
   if (!features || !CLIP_FEATURES.every((feature) => features.includes(feature))) return null
@@ -110,15 +111,19 @@ async function transcoderClip(movie) {
 
 /**
  * A movie's preview clip and who serves it. The transcoder's health is cached
- * per origin, but concurrent calls each probe it: choose for a list one movie
- * at a time.
+ * per origin, so choose for a list one movie at a time: the first may probe it,
+ * and the rest read the answer.
  *
  * @param {object} movie - A flat movie, jitUrl and jitServeOverride included.
+ * @param {object} [options]
+ * @param {number} [options.healthWithinMs] - For a caller with somebody
+ *   waiting: a transcoder that has not said how it is by then doesn't make the
+ *   clip (isTranscoderHealthyWithin).
  * @returns {Promise<{ url: string, source: 'transcoder'|'processor' }|null>}
  *   Null when there is no clip to ask for (generateClipVideoURL).
  */
-export async function chooseMovieClip(movie) {
-  const fromTranscoder = await transcoderClip(movie)
+export async function chooseMovieClip(movie, { healthWithinMs } = {}) {
+  const fromTranscoder = await transcoderClip(movie, healthWithinMs)
   if (fromTranscoder) return { url: fromTranscoder, source: 'transcoder' }
 
   const fromProcessor = generateClipVideoURL(movie, 'movie', movie?.originalTitle || movie?.title, true)
