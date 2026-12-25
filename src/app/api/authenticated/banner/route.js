@@ -7,15 +7,26 @@ import { noteTvBannerRequest } from '@src/lib/clipWarmUp/record'
 import { generateETag, hasMatchingETag, createNotModifiedResponse, createCacheHeaders } from '@src/utils/cache/etagHelpers'
 
 /**
+ * How long the banner waits to hear that a transcoder is up, however many of
+ * the movies are that transcoder's. One that is up answers in milliseconds. For
+ * one that hangs, the media processor makes the clips and the banner is on time.
+ */
+const TRANSCODER_WAIT_MS = 500
+
+/**
  * A banner movie as the TV app gets it: with clipVideoURL, the preview it plays
  * behind the title, and clipSource ('transcoder' or 'processor'), who makes it.
  * There is no clipSource without a clip.
+ *
+ * The app keeps these links until it asks for the banner again, which it does
+ * when it starts or comes back to the foreground. A transcoder that goes down
+ * in between leaves its slides as stills until then.
  */
 async function withClip(bannerMovie) {
   const movie = bannerMovieForClients(bannerMovie)
   if (!movie.videoURL || !movie.duration) return movie
   try {
-    const clip = await chooseMovieClip(bannerMovie)
+    const clip = await chooseMovieClip(bannerMovie, { healthWithinMs: TRANSCODER_WAIT_MS })
     movie.clipVideoURL = clip?.url ?? null
     if (clip) movie.clipSource = clip.source
   } catch (error) {

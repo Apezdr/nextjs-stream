@@ -89,6 +89,11 @@ it('renders /list with the same movies and ETag as the web banner', async () => 
   expect(element.props.initialETag).toBe((await get()).headers.get('etag'))
 })
 
+it('does not wait long for a transcoder to say how it is', async () => {
+  await get('?isTVdevice=true')
+  for (const [, options] of mockChooseMovieClip.mock.calls) expect(options.healthWithinMs).toBeLessThanOrEqual(500)
+})
+
 it('notes a request from a TV device, and only that: it is what clips are made ahead of time for', async () => {
   await get()
   await get('?isTVdevice=false')
