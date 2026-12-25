@@ -175,7 +175,7 @@ To implement the NextJS-Stream app, follow these steps:
 
    The TV app's home banner plays about 50 seconds of each movie. The media processor makes those clips on every host. Where a movie has a transcoder link, the transcoder makes them instead, as low-priority work that gives way to anyone watching. There is nothing to set: it does so when the transcoder is healthy and its `GET /health` lists `master-clip-window-v1`, `low-priority-v1` and `master-video-range-filter-v1`, unless transcoder delivery is off for the app or for that movie. The banner answers each clip's maker as `clipSource`.
 
-   The app has the clips made before anyone sees them (`src/lib/clipWarmUp`): every four hours, and a minute after a sync changed movies. Asking for a clip is also what keeps the transcoder and the media processor from deleting it. It does nothing unless a TV device has asked for the banner in the last 14 days.
+   The app has the clips made before anyone sees them (`src/lib/clipWarmUp`): every four hours, and a minute after a sync changed movies. Asking for a clip is also what keeps the transcoder and the media processor from deleting it. It does nothing unless something was played in the TV app, on a TV, in the last 14 days: the phone app and the website show the same banner without these clips.
 
    ## Set up Admin users
 
