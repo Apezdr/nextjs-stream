@@ -1,9 +1,28 @@
 import { approvedGate } from '@src/lib/roles/gates'
 import { libraryAccessFor } from '@src/lib/roles/libraryAccess'
-import { fetchFlatBannerMedia } from '@src/utils/cache/bannerData'
-import { generateClipVideoURL } from '@src/utils/auth_utils'
+import { bannerMovieForClients, fetchBannerMediaForClips, fetchFlatBannerMedia } from '@src/utils/cache/bannerData'
+import { chooseMovieClip } from '@src/utils/jit/clipSource'
 // ETag support for HTTP caching
 import { generateETag, hasMatchingETag, createNotModifiedResponse, createCacheHeaders } from '@src/utils/cache/etagHelpers'
+
+/**
+ * A banner movie as the TV app gets it: with clipVideoURL, the preview it plays
+ * behind the title, and clipSource ('transcoder' or 'processor'), who makes it.
+ * There is no clipSource without a clip.
+ */
+async function withClip(bannerMovie) {
+  const movie = bannerMovieForClients(bannerMovie)
+  if (!movie.videoURL || !movie.duration) return movie
+  try {
+    const clip = await chooseMovieClip(bannerMovie)
+    movie.clipVideoURL = clip?.url ?? null
+    if (clip) movie.clipSource = clip.source
+  } catch (error) {
+    // The banner goes out without this movie's clip
+    console.warn(`Failed to generate clip URL for banner movie ${movie.id}:`, error.message)
+  }
+  return movie
+}
 
 // /api/authenticated/banner
 export const GET = async (req) => {
@@ -17,7 +36,8 @@ export const GET = async (req) => {
   const isTVdevice = url.searchParams.get('isTVdevice') === 'true'
 
   // The caller's part of the library (one cached banner per scope)
-  const mediaResult = await fetchFlatBannerMedia(await libraryAccessFor(authResult))
+  const access = await libraryAccessFor(authResult)
+  const mediaResult = await (isTVdevice ? fetchBannerMediaForClips(access) : fetchFlatBannerMedia(access))
   if (mediaResult.error && mediaResult.details && mediaResult.status) {
     return new Response(JSON.stringify({ error: mediaResult.error, details: mediaResult.details }), {
       status: mediaResult.status,
@@ -25,21 +45,12 @@ export const GET = async (req) => {
     })
   }
 
-  // If TV device mode is enabled, add clipVideoURL to each movie
   let processedMediaResult = mediaResult
   if (isTVdevice && Array.isArray(mediaResult)) {
-    processedMediaResult = mediaResult.map(movie => {
-      // Add clipVideoURL for TV device mode
-      if (movie.videoURL && movie.duration) {
-        try {
-          movie.clipVideoURL = generateClipVideoURL(movie, 'movie', movie.originalTitle || movie.title, true)
-        } catch (error) {
-          console.warn(`Failed to generate clip URL for movie ${movie.title}:`, error.message)
-          // Continue without clipVideoURL for this movie
-        }
-      }
-      return movie
-    })
+    processedMediaResult = []
+    // One at a time: the first movie may probe the transcoder's health, and the
+    // rest read that answer from its cache
+    for (const movie of mediaResult) processedMediaResult.push(await withClip(movie))
   }
 
   // Generate ETag from response data

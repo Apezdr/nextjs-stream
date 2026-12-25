@@ -1,0 +1,189 @@
+/**
+ * @jest-environment node
+ *
+ * chooseMovieClip: whether a movie's preview clip comes from its JIT
+ * transcoder or from the media processor. A transcoder is optional per server,
+ * so every condition that isn't met leaves the clip where it always was.
+ */
+const mockSettings = { mode: 'prefer' }
+jest.mock('@src/utils/jit/serveSettings', () => ({ getCachedJitServeSettings: async () => mockSettings }))
+jest.mock('@src/utils/config', () => ({
+  getServer: jest.fn((id) => ({ syncEndpoint: `https://${id}.example.com/node` })),
+}))
+jest.mock('@src/lib/logger', () => ({
+  createLogger: () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }),
+}))
+
+import { REFUSED_FOR_MS, chooseMovieClip, rememberRefusedClip } from '@src/utils/jit/clipSource'
+import { _resetHealthCacheForTests } from '@src/utils/jit/health'
+
+const ORIGIN = 'https://transcoder.example.com'
+const JIT = `${ORIGIN}/stream/a2V5/master.m3u8`
+const FEATURES = ['low-priority-v1', 'master-clip-window-v1', 'master-video-range-filter-v1', 'something-else-v1']
+const FROM_PROCESSOR = {
+  url: 'https://default.example.com/node/videoClip/movie/A%20Film?start=3200&end=3250&useOriginalVideo=true',
+  source: 'processor',
+}
+const FROM_TRANSCODER = { url: `${JIT}?range=sdr&start=3200&end=3250&priority=low`, source: 'transcoder' }
+
+const movie = (overrides = {}) => ({
+  title: 'A Pretty Name',
+  originalTitle: 'A Film',
+  videoURL: 'https://files.example.com/a.mkv',
+  duration: 2 * 60 * 60 * 1000,
+  jitUrl: JIT,
+  ...overrides,
+})
+
+const answering = (body, status = 200) => jest.fn(async () => new Response(JSON.stringify(body), { status }))
+const realFetch = global.fetch
+
+beforeEach(() => {
+  mockSettings.mode = 'prefer'
+  delete globalThis[Symbol.for('nextjs-stream.jit.refusedClips')]
+  _resetHealthCacheForTests()
+  global.fetch = answering({ status: 'healthy', features: FEATURES })
+})
+
+afterEach(() => {
+  global.fetch = realFetch
+  jest.useRealTimers()
+})
+
+describe('the transcoder makes the clip', () => {
+  it('as a short, low-priority SDR window of the title', async () => {
+    expect(await chooseMovieClip(movie())).toEqual(FROM_TRANSCODER)
+  })
+
+  it.each(['prefer', 'rescue'])('in %s mode, though the browser could play the file', async (mode) => {
+    mockSettings.mode = mode
+    expect(await chooseMovieClip(movie({ videoURL: 'https://files.example.com/a.mp4' }))).toEqual(FROM_TRANSCODER)
+  })
+
+  it('for a title playback would not send there on its own (jitEligible: false)', async () => {
+    expect(await chooseMovieClip(movie({ jitEligible: false }))).toEqual(FROM_TRANSCODER)
+  })
+
+  it('at the same moment as the processor would', async () => {
+    const short = movie({ duration: 22 * 60 * 1000 })
+    const range = (url) => ['start', 'end'].map((name) => new URL(url).searchParams.get(name))
+    const fromTranscoder = await chooseMovieClip(short)
+    mockSettings.mode = 'off'
+    const fromProcessor = await chooseMovieClip(short)
+
+    expect(fromTranscoder.source).toBe('transcoder')
+    expect(fromProcessor.source).toBe('processor')
+    expect(range(fromTranscoder.url)).toEqual(['440', '490'])
+    expect(range(fromProcessor.url)).toEqual(['440', '490'])
+  })
+
+  it('and a query the jitUrl already has is kept, each parameter sent once', async () => {
+    const { url } = await chooseMovieClip(movie({ jitUrl: `${JIT}?v=7&range=pq&start=1` }))
+    const parsed = new URL(url)
+
+    expect(parsed.origin + parsed.pathname).toBe(JIT)
+    expect([...parsed.searchParams]).toEqual([
+      ['v', '7'],
+      ['range', 'sdr'],
+      ['start', '3200'],
+      ['end', '3250'],
+      ['priority', 'low'],
+    ])
+  })
+})
+
+describe('the media processor makes the clip', () => {
+  it.each([[undefined], [null], ['']])('when the movie has no transcoder link (%p), without asking for one', async (jitUrl) => {
+    expect(await chooseMovieClip(movie({ jitUrl }))).toEqual(FROM_PROCESSOR)
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it('when the link is not a URL', async () => {
+    expect(await chooseMovieClip(movie({ jitUrl: '/stream/a2V5/master.m3u8' }))).toEqual(FROM_PROCESSOR)
+  })
+
+  it('when delivery is turned off for the whole app', async () => {
+    mockSettings.mode = 'off'
+    expect(await chooseMovieClip(movie({ jitServeOverride: 'on' }))).toEqual(FROM_PROCESSOR)
+  })
+
+  it('when it is turned off for this movie', async () => {
+    expect(await chooseMovieClip(movie({ jitServeOverride: 'off' }))).toEqual(FROM_PROCESSOR)
+  })
+
+  it('when the transcoder is not healthy', async () => {
+    global.fetch = answering({}, 503)
+    expect(await chooseMovieClip(movie())).toEqual(FROM_PROCESSOR)
+  })
+
+  it('when the transcoder does not answer', async () => {
+    global.fetch = jest.fn(async () => {
+      throw new Error('connect ECONNREFUSED')
+    })
+    expect(await chooseMovieClip(movie())).toEqual(FROM_PROCESSOR)
+  })
+
+  it.each(['master-clip-window-v1', 'low-priority-v1', 'master-video-range-filter-v1'])(
+    'when the transcoder does not advertise %s',
+    async (missing) => {
+      global.fetch = answering({ features: FEATURES.filter((feature) => feature !== missing) })
+      expect(await chooseMovieClip(movie())).toEqual(FROM_PROCESSOR)
+    }
+  )
+
+  it('when the transcoder is older than the feature list', async () => {
+    global.fetch = answering({ status: 'healthy' })
+    expect(await chooseMovieClip(movie())).toEqual(FROM_PROCESSOR)
+  })
+})
+
+it('has no clip for a movie without a video or a length, whoever would make it', async () => {
+  expect(await chooseMovieClip(movie({ videoURL: null }))).toBeNull()
+  expect(await chooseMovieClip(movie({ duration: undefined }))).toBeNull()
+  expect(await chooseMovieClip(movie({ duration: 900 }))).toBeNull()
+  expect(await chooseMovieClip(null)).toBeNull()
+})
+
+it('asks for the health of one transcoder once, over a list of its movies', async () => {
+  for (const n of [1, 2, 3]) await chooseMovieClip(movie({ jitUrl: `${ORIGIN}/stream/k${n}/master.m3u8` }))
+  expect(global.fetch).toHaveBeenCalledTimes(1)
+  expect(global.fetch.mock.calls[0][0]).toBe(`${ORIGIN}/health`)
+})
+
+describe('a clip the transcoder has refused', () => {
+  it('goes to the processor for a day, and the other clips stay', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-25T12:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] })
+    const refused = await chooseMovieClip(movie())
+    rememberRefusedClip(refused.url)
+
+    expect(await chooseMovieClip(movie())).toEqual(FROM_PROCESSOR)
+    expect((await chooseMovieClip(movie({ jitUrl: `${ORIGIN}/stream/b3RoZXI/master.m3u8` }))).source).toBe('transcoder')
+
+    jest.setSystemTime(Date.now() + REFUSED_FOR_MS - 1000)
+    expect((await chooseMovieClip(movie())).source).toBe('processor')
+    jest.setSystemTime(Date.now() + 1000)
+    expect(await chooseMovieClip(movie())).toEqual(FROM_TRANSCODER)
+  })
+
+  it('is asked for again once its range changed', async () => {
+    rememberRefusedClip((await chooseMovieClip(movie())).url)
+    expect((await chooseMovieClip(movie({ duration: 22 * 60 * 1000 }))).source).toBe('transcoder')
+  })
+
+  it('is known to every copy of the module: the build loads one per bundle', async () => {
+    rememberRefusedClip(FROM_TRANSCODER.url)
+    let otherCopy
+    jest.isolateModules(() => {
+      otherCopy = require('@src/utils/jit/clipSource')
+    })
+    expect(otherCopy.chooseMovieClip).not.toBe(chooseMovieClip)
+    expect(await otherCopy.chooseMovieClip(movie())).toEqual(FROM_PROCESSOR)
+  })
+
+  it('does not pile up: the oldest refusal is forgotten past a limit', async () => {
+    rememberRefusedClip(FROM_TRANSCODER.url)
+    for (let n = 0; n < 500; n++) rememberRefusedClip(`${ORIGIN}/stream/${n}/master.m3u8`)
+    expect(await chooseMovieClip(movie())).toEqual(FROM_TRANSCODER)
+    expect(globalThis[Symbol.for('nextjs-stream.jit.refusedClips')].size).toBe(500)
+  })
+})

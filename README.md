@@ -171,6 +171,10 @@ To implement the NextJS-Stream app, follow these steps:
 
    A key only ever goes to the transcoder of the server it belongs to. When something is wrong the card says which variable to fix and stops polling until you press Retry. `JIT_SERVE_MAX_QUEUED` (the serve-time queue ceiling) also reads the queue through this API, so a ceiling needs the key configured; without it that transcoder is not served.
 
+   ## Clips on the TV app's banner
+
+   The TV app's home banner plays about 50 seconds of each movie. The media processor makes those clips on every host. Where a movie has a transcoder link, the transcoder makes them instead, as low-priority work that gives way to anyone watching. There is nothing to set: it does so when the transcoder is healthy and its `GET /health` lists `master-clip-window-v1`, `low-priority-v1` and `master-video-range-filter-v1`, unless transcoder delivery is off for the app or for that movie. The banner answers each clip's maker as `clipSource`.
+
    ## Set up Admin users
 
    To set up an admin user (until roles are implemented proper) you can set up admin users through the environment variable `ADMIN_USER_EMAILS` there can be one or multiple, seperate multiple with a comma.

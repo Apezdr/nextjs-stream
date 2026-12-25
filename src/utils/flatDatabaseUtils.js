@@ -1969,6 +1969,10 @@ export async function getFlatRecentlyAddedMedia({
  * release_date and trailer_url), plus the clipVideoURL the banner route
  * derives from videoURL, duration and the video source. A banner reader that
  * needs another field adds it here.
+ *
+ * jitUrl and jitServeOverride are read but never sent: they decide where a clip
+ * comes from (src/utils/jit/clipSource.js), and cache/bannerData.js takes them
+ * out of what clients get.
  */
 const BANNER_FIELDS = {
   title: 1,
@@ -1983,6 +1987,8 @@ const BANNER_FIELDS = {
   duration: 1,
   videoSource: 1,
   videoInfoSource: 1,
+  jitUrl: 1,
+  jitServeOverride: 1,
   'metadata.id': 1,
   'metadata.trailer_url': 1,
   'metadata.logo_path': 1,

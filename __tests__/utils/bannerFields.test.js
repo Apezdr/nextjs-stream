@@ -46,7 +46,7 @@ jest.mock('@src/lib/userQueries', () => ({ userQueries: {} }))
 jest.mock('@src/utils/watchHistory/database', () => ({}))
 jest.mock('@src/utils/watchHistory/mediaIdResolver', () => ({}))
 
-const { fetchFlatBannerMedia } = require('@src/utils/cache/bannerData')
+const { fetchBannerMediaForClips, fetchFlatBannerMedia } = require('@src/utils/cache/bannerData')
 const { FULL_LIBRARY } = require('@src/lib/roles/libraryScope')
 
 // What the readers use (see BANNER_FIELDS in flatDatabaseUtils.js; the query is cached in cache/bannerData.js)
@@ -77,6 +77,8 @@ const TV_APP_FIELDS = [
 // Inputs for the clipVideoURL the route adds for the TV app, and the
 // backdrop fallback fetchFlatBannerMedia builds
 const DERIVATION_FIELDS = ['videoURL', 'duration', 'videoSource', 'videoInfoSource', 'metadata.backdrop_path']
+// Inputs for who makes that clip: read, never sent
+const SERVER_ONLY_FIELDS = ['jitUrl', 'jitServeOverride']
 
 beforeEach(() => {
   mockFindArgs = undefined
@@ -91,7 +93,7 @@ it('asks only for the fields the banner readers use', async () => {
   await fetchFlatBannerMedia(FULL_LIBRARY)
 
   const { projection } = mockFindArgs[1]
-  for (const field of [...WEB_BANNER_FIELDS, ...TV_APP_FIELDS, ...DERIVATION_FIELDS]) {
+  for (const field of [...WEB_BANNER_FIELDS, ...TV_APP_FIELDS, ...DERIVATION_FIELDS, ...SERVER_ONLY_FIELDS]) {
     expect(projection).toHaveProperty([field], 1)
   }
   // An inclusion list: nothing is sent unless it is named
@@ -99,6 +101,14 @@ it('asks only for the fields the banner readers use', async () => {
   for (const bookkeeping of ['syncRunId', 'lastSynced', 'updatedAt', 'createdAt', 'lockedFields', 'manualFields']) {
     expect(projection).not.toHaveProperty([bookkeeping])
   }
+})
+
+it('keeps what a clip is chosen from on the server', async () => {
+  const jit = { jitUrl: 'https://transcoder.example.com/stream/a2V5/master.m3u8', jitServeOverride: 'off' }
+  mockDocs.push({ _id: { toString: () => 'abc' }, title: 'First', ...jit })
+
+  expect(await fetchFlatBannerMedia(FULL_LIBRARY)).toEqual([{ id: 'abc', title: 'First' }])
+  expect(await fetchBannerMediaForClips(FULL_LIBRARY)).toEqual([{ id: 'abc', title: 'First', ...jit }])
 })
 
 it('returns string ids and fills a missing backdrop from TMDB', async () => {

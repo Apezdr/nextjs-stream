@@ -1,6 +1,7 @@
 import { formatDateToEST, getFullImageUrl } from '@src/utils'
 import { getServer } from './config'
 import { mediaLinkParam } from './media/urlParser'
+import { clipWindow } from './clipWindow'
 import { cache } from 'react'
 import { normalize } from 'path'
 
@@ -570,31 +571,9 @@ export const generateClipVideoURL = cache((item, type, title, useOriginalVideo =
   if (!item?.videoURL) return null
   if (!title) return null
 
-    const maxDuration = 50 // 50 seconds
-    const videoLength = Math.floor(item['duration'] / 1000) // Convert ms to seconds
-    // The range is picked from the length. Without one there is nothing to pick
-    // from: a missing duration used to ask for 3200-3250 whatever the video, and
-    // a zero one for start=0&end=0, which the processor refuses every time.
-    if (!Number.isFinite(videoLength) || videoLength <= 0) return null
-    let start = 3200 // Default start time
-    let end = start + maxDuration // Default end time
-
-    // Adjust start/end if video is shorter than default timings
-    if (videoLength <= end || start >= videoLength - 300) {
-      // Ensure at least 5 minutes for credits if possible
-      const oneThirdLength = Math.floor(videoLength / 3)
-      start = Math.max(
-        Math.min(oneThirdLength, videoLength - maxDuration - 300), // Avoid credits
-        0
-      )
-      end = Math.min(start + maxDuration, videoLength)
-
-      // Ensure valid range and minimum difference
-      if (end - start < 2 || end >= videoLength) {
-        start = 0 // Fallback to the beginning of the video
-        end = Math.min(maxDuration, videoLength) // Clip to max duration or video length
-      }
-    }
+    const range = clipWindow(item['duration'])
+    if (!range) return null
+    const { start, end } = range
 
     // Generate sanitized URL with adjusted start and end times
     const nodeJSURL = getServer(
