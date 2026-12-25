@@ -12,6 +12,8 @@ jest.mock('@src/lib/roles/gates', () => ({
 // The signed-in viewer's library access (the whole library)
 jest.mock('@src/lib/roles/session', () => ({ viewerLibraryAccess: async () => ({ id: 'all', scope: null, showIds: null }) }))
 jest.mock('next/cache', () => ({ cacheLife: jest.fn(), cacheTag: jest.fn() }))
+// Loaded for the scope store, and would connect
+jest.mock('@src/lib/mongodb', () => ({ __esModule: true, default: Promise.resolve({}), mongoClient: {} }))
 
 const mockQueryBannerMovies = jest.fn()
 jest.mock('@src/utils/flatDatabaseUtils', () => ({
@@ -21,6 +23,8 @@ const mockChooseMovieClip = jest.fn()
 jest.mock('@src/utils/jit/clipSource', () => ({
   chooseMovieClip: (...args) => mockChooseMovieClip(...args),
 }))
+const mockNoteTvBannerRequest = jest.fn()
+jest.mock('@src/lib/clipWarmUp/record', () => ({ noteTvBannerRequest: () => mockNoteTvBannerRequest() }))
 // The client half is not under test here
 jest.mock('@src/components/Landing/BannerWithVideoContainer', () => ({
   __esModule: true,
@@ -53,6 +57,7 @@ const CLIPS = {
 const get = (query = '') => GET(new Request(`https://cinema.example/api/authenticated/banner${query}`))
 
 beforeEach(() => {
+  mockNoteTvBannerRequest.mockReset()
   mockQueryBannerMovies.mockReset().mockResolvedValue(READ)
   mockChooseMovieClip.mockReset().mockImplementation(async (movie) => CLIPS[movie.id] ?? null)
 })
@@ -82,6 +87,14 @@ it('renders /list with the same movies and ETag as the web banner', async () => 
 
   expect(JSON.stringify(element.props.initialData)).toBe(JSON.stringify(WEB))
   expect(element.props.initialETag).toBe((await get()).headers.get('etag'))
+})
+
+it('notes a request from a TV device, and only that: it is what clips are made ahead of time for', async () => {
+  await get()
+  await get('?isTVdevice=false')
+  expect(mockNoteTvBannerRequest).not.toHaveBeenCalled()
+  await get('?isTVdevice=true')
+  expect(mockNoteTvBannerRequest).toHaveBeenCalledTimes(1)
 })
 
 it('names no source for a movie with no clip to ask for', async () => {

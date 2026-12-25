@@ -22,6 +22,7 @@
 // would never tick: the check (runScheduledDeletions) would then need calling
 // from outside, on a schedule.
 import { createLogger } from './logger'
+import { serverTimers, type Timers } from './serverTimers'
 import {
   claimDeletionReminders,
   DeletionNotStarted,
@@ -125,21 +126,6 @@ export async function runScheduledDeletions(now: Date = new Date()): Promise<Che
     log.info({ ...summary }, 'Scheduled account deletions checked')
   }
   return summary
-}
-
-/** How the check is timed. A test hands in its own; the server uses timers that never keep the process alive. */
-export type Timers = {
-  once: (run: () => void, ms: number) => void
-  every: (run: () => void, ms: number) => void
-}
-
-const serverTimers: Timers = {
-  once: (run, ms) => {
-    setTimeout(run, ms).unref?.()
-  },
-  every: (run, ms) => {
-    setInterval(run, ms).unref?.()
-  },
 }
 
 /**

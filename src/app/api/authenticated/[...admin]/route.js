@@ -36,6 +36,7 @@ import {
 } from '@src/utils/cache/mediaPagesTags'
 import { expireBannerCache, expireMediaLists, revalidateMediaPageTags } from '@src/utils/cache/invalidation'
 import { countChangedMedia, requestMediaRevalidation } from '@src/utils/cache/postSyncRevalidation'
+import { requestClipWarmUp } from '@src/lib/clipWarmUp/request'
 import { createLogger } from '@src/lib/logger'
 
 /**
@@ -599,6 +600,8 @@ async function handleRevalidateMedia(request) {
   // The banner is a list of movies, polled every 4 s: expire it outright
   // rather than serving one more poll the old list (see expireBannerCache)
   const bannerExpired = movies.length > 0 && expireBannerCache()
+  // A movie new to the banner needs its clip made; that runs on its own, later
+  if (movies.length > 0) requestClipWarmUp()
 
   // Over-invalidation observability: structured so SigNoz can alert when the
   // unique-tag count (or any entity bucket) spikes far beyond what a normal sync
