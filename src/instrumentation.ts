@@ -160,9 +160,20 @@ function scheduledDeletions() {
   }
 }
 
+// The TV banner's clips, made before anyone sees them (src/lib/clipWarmUp).
+// Node only, once per process, on the same kind of timers.
+function clipWarmUps() {
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    import('@src/lib/clipWarmUp/schedule')
+      .then(({ startClipWarmUps }) => startClipWarmUps())
+      .catch((error) => console.error('Banner clip warm-ups did not load:', error))
+  }
+}
+
 export function register() {
   authStartupTasks()
   scheduledDeletions()
+  clipWarmUps()
   if (globalThis.__otelStarted) return
   // OTEL_SDK_DISABLED=true turns every signal off. @vercel/otel only checks it
   // for traces; without this the logs and metrics below would still export.

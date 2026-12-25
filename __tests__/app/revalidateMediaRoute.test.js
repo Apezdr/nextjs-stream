@@ -101,3 +101,24 @@ it('leaves the banner alone when only TV changed', async () => {
   await expect(response.json()).resolves.toMatchObject({ bannerExpired: false })
   expect(mockRevalidateTag).not.toHaveBeenCalledWith('banner', expect.anything())
 })
+
+describe('the banner’s clips', () => {
+  const { SOON } = require('@src/lib/clipWarmUp/request')
+
+  afterEach(() => {
+    delete globalThis[SOON]
+  })
+
+  it('are looked at soon after movies changed, and not for a TV-only change', async () => {
+    globalThis[SOON] = jest.fn()
+    await revalidate({ movies: [], shows: ['A Show'], seasons: [], episodes: [] })
+    expect(globalThis[SOON]).not.toHaveBeenCalled()
+    await revalidate({ movies: ['A Film', 'Another'], shows: [], seasons: [], episodes: [] })
+    expect(globalThis[SOON]).toHaveBeenCalledTimes(1)
+  })
+
+  it('are no concern of a server that isn’t making them', async () => {
+    const response = await revalidate({ movies: ['A Film'], shows: [], seasons: [], episodes: [] })
+    expect(response.status).toBe(200)
+  })
+})

@@ -405,7 +405,7 @@ describe('startScheduledDeletions', () => {
   })
 
   test('the server’s own timers never keep the process alive', () => {
-    const source = readFileSync(join(__dirname, '..', '..', 'src', 'lib', 'scheduledDeletions.ts'), 'utf8')
+    const source = readFileSync(join(__dirname, '..', '..', 'src', 'lib', 'serverTimers.ts'), 'utf8')
     expect(source).toMatch(/setTimeout\(run, ms\)\.unref\?\.\(\)/)
     expect(source).toMatch(/setInterval\(run, ms\)\.unref\?\.\(\)/)
   })
