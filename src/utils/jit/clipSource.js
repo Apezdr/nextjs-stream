@@ -29,7 +29,22 @@ import { getTranscoderFeatures, isTranscoderHealthy, isTranscoderHealthyWithin }
 import { resolveJitOverride } from './overrides'
 import { getEffectiveJitServeMode } from './preference'
 
-const CLIP_FEATURES = ['master-clip-window-v1', 'low-priority-v1', 'master-video-range-filter-v1']
+const CLIP_FEATURES = [
+  'master-clip-window-v1',
+  'low-priority-v1',
+  'master-video-range-filter-v1',
+  'master-min-height-v1',
+]
+
+/**
+ * The smallest picture a clip is offered in; a shorter title comes at its own
+ * height. A television fills most of its screen with the clip, and left to pick
+ * from the whole ladder it does not begin with a good one: ExoPlayer guesses
+ * 2.4 Mb/s for a connection it has not measured and stays under 70% of that,
+ * which is the 144p version, for the first ten seconds or more of a 50 second
+ * clip. A connection too slow for 1080p keeps the still picture.
+ */
+const CLIP_MIN_HEIGHT = 1080
 
 // On globalThis: the warm-up that finds out is loaded by the instrumentation
 // hook, and the route that needs to know by its own bundle.
@@ -62,6 +77,7 @@ export function leaveClipsToProcessor(urls) {
 function transcoderClipUrl(jitUrl, { start, end }) {
   const url = new URL(jitUrl)
   url.searchParams.set('range', 'sdr')
+  url.searchParams.set('min_height', String(CLIP_MIN_HEIGHT))
   url.searchParams.set('start', String(start))
   url.searchParams.set('end', String(end))
   url.searchParams.set('priority', 'low')

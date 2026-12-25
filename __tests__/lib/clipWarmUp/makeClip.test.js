@@ -7,7 +7,7 @@
 import { makeClip } from '@src/lib/clipWarmUp/makeClip'
 
 const ORIGIN = 'https://transcoder.example.com'
-const CLIP = 'range=sdr&start=3200&end=3250&priority=low'
+const CLIP = 'range=sdr&min_height=1080&start=3200&end=3250&priority=low'
 const MASTER = `${ORIGIN}/stream/a2V5/master.m3u8?${CLIP}`
 const WINDOW = 'start=3200&end=3250&priority=low'
 const SEGMENT = 'clip=533-534&priority=low'

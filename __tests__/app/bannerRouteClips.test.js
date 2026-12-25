@@ -48,12 +48,12 @@ const READ = [
   { ...WEB[2], jitUrl: 'https://transcoder.example.com/stream/b3RoZXI/master.m3u8' },
 ]
 const CLIPS = {
-  m1: { url: 'https://transcoder.example.com/stream/a2V5/master.m3u8?range=sdr&start=3200&end=3250&priority=low', source: 'transcoder' },
+  m1: { url: 'https://transcoder.example.com/stream/a2V5/master.m3u8?range=sdr&min_height=1080&start=3200&end=3250&priority=low', source: 'transcoder' },
   m2: {
     url: 'https://default.example.com/node/videoClip/movie/Second?start=3200&end=3250&useOriginalVideo=true',
     source: 'processor',
     // For the warm-up only: a client sent it would have a link known to be dead
-    insteadOf: 'https://transcoder.example.com/stream/bTI/master.m3u8?range=sdr&start=3200&end=3250&priority=low',
+    insteadOf: 'https://transcoder.example.com/stream/bTI/master.m3u8?range=sdr&min_height=1080&start=3200&end=3250&priority=low',
   },
 }
 
