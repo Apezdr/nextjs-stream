@@ -39,7 +39,7 @@ const { _resetHealthCacheForTests } = require('@src/utils/jit/health')
 const { createPlaybackDeviceInfo } = require('@src/utils/deviceDetection')
 
 const ORIGIN = 'https://transcoder.example.com'
-const FEATURES = ['master-clip-window-v1', 'low-priority-v1', 'master-video-range-filter-v1']
+const FEATURES = ['master-clip-window-v1', 'low-priority-v1', 'master-video-range-filter-v1', 'master-min-height-v1']
 const HOUR = 60 * 60_000
 
 const TV = 'NextJSStreamTVApp/1.0.0 (android; tv; Brand Model)'

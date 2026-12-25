@@ -19,12 +19,18 @@ import { _resetHealthCacheForTests, invalidateTranscoderHealthCache } from '@src
 
 const ORIGIN = 'https://transcoder.example.com'
 const JIT = `${ORIGIN}/stream/a2V5/master.m3u8`
-const FEATURES = ['low-priority-v1', 'master-clip-window-v1', 'master-video-range-filter-v1', 'something-else-v1']
+const FEATURES = [
+  'low-priority-v1',
+  'master-clip-window-v1',
+  'master-min-height-v1',
+  'master-video-range-filter-v1',
+  'something-else-v1',
+]
 const FROM_PROCESSOR = {
   url: 'https://default.example.com/node/videoClip/movie/A%20Film?start=3200&end=3250&useOriginalVideo=true',
   source: 'processor',
 }
-const FROM_TRANSCODER = { url: `${JIT}?range=sdr&start=3200&end=3250&priority=low`, source: 'transcoder' }
+const FROM_TRANSCODER = { url: `${JIT}?range=sdr&min_height=1080&start=3200&end=3250&priority=low`, source: 'transcoder' }
 
 const movie = (overrides = {}) => ({
   title: 'A Pretty Name',
@@ -86,6 +92,7 @@ describe('the transcoder makes the clip', () => {
       ['v', '7'],
       ['range', 'sdr'],
       ['start', '3200'],
+      ['min_height', '1080'],
       ['end', '3250'],
       ['priority', 'low'],
     ])
@@ -123,7 +130,7 @@ describe('the media processor makes the clip', () => {
     expect(await chooseMovieClip(movie())).toEqual(FROM_PROCESSOR)
   })
 
-  it.each(['master-clip-window-v1', 'low-priority-v1', 'master-video-range-filter-v1'])(
+  it.each(['master-clip-window-v1', 'low-priority-v1', 'master-video-range-filter-v1', 'master-min-height-v1'])(
     'when the transcoder does not advertise %s',
     async (missing) => {
       global.fetch = answering({ features: FEATURES.filter((feature) => feature !== missing) })
