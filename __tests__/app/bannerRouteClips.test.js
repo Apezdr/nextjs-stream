@@ -23,8 +23,6 @@ const mockChooseMovieClip = jest.fn()
 jest.mock('@src/utils/jit/clipSource', () => ({
   chooseMovieClip: (...args) => mockChooseMovieClip(...args),
 }))
-const mockNoteTvBannerRequest = jest.fn()
-jest.mock('@src/lib/clipWarmUp/record', () => ({ noteTvBannerRequest: () => mockNoteTvBannerRequest() }))
 // The client half is not under test here
 jest.mock('@src/components/Landing/BannerWithVideoContainer', () => ({
   __esModule: true,
@@ -57,7 +55,6 @@ const CLIPS = {
 const get = (query = '') => GET(new Request(`https://cinema.example/api/authenticated/banner${query}`))
 
 beforeEach(() => {
-  mockNoteTvBannerRequest.mockReset()
   mockQueryBannerMovies.mockReset().mockResolvedValue(READ)
   mockChooseMovieClip.mockReset().mockImplementation(async (movie) => CLIPS[movie.id] ?? null)
 })
@@ -92,14 +89,6 @@ it('renders /list with the same movies and ETag as the web banner', async () => 
 it('does not wait long for a transcoder to say how it is', async () => {
   await get('?isTVdevice=true')
   for (const [, options] of mockChooseMovieClip.mock.calls) expect(options.healthWithinMs).toBeLessThanOrEqual(500)
-})
-
-it('notes a request from a TV device, and only that: it is what clips are made ahead of time for', async () => {
-  await get()
-  await get('?isTVdevice=false')
-  expect(mockNoteTvBannerRequest).not.toHaveBeenCalled()
-  await get('?isTVdevice=true')
-  expect(mockNoteTvBannerRequest).toHaveBeenCalledTimes(1)
 })
 
 it('names no source for a movie with no clip to ask for', async () => {

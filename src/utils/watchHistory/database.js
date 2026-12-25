@@ -937,10 +937,10 @@ export async function findPlaybackForUser(userId, options = {}) {
  * const entries = await getAllPlaybackEntries({ projection: { videoId: 1 } })
  *
  * @param {Object} options - Query options
- * @param {Object} options.filter - Filter criteria (e.g., { isValid: { $ne: false } })
- * @param {Object} options.projection - Fields to return
- * @param {Object} options.sort - Sort order
- * @param {number} options.limit - Maximum documents to return
+ * @param {Object} [options.filter] - Filter criteria (e.g., { isValid: { $ne: false } })
+ * @param {Object} [options.projection] - Fields to return
+ * @param {Object} [options.sort] - Sort order
+ * @param {number} [options.limit] - Maximum documents to return
  * @returns {Promise<Array>} Array of watch history documents
  */
 export async function getAllPlaybackEntries(options = {}) {

@@ -10,8 +10,8 @@
 // the media processor after thirty, or after a day when the clip is a copy of
 // the original. Runs are hours apart, so even a copy outlives a few missed ones.
 //
-// Nothing is made unless a TV device has asked for the banner lately
-// (record.ts): only the TV app plays these clips.
+// Nothing is made unless something was played lately in the app on a TV
+// (record.ts tvInUse): only the TV app's banner plays these clips.
 import { createLogger } from '@src/lib/logger'
 import { userQueries } from '@src/lib/userQueries'
 import { libraryAccessFor } from '@src/lib/roles/libraryAccess'
@@ -34,7 +34,7 @@ export const FRESH_FOR_MS = 3 * 60 * 60_000
 export const MAX_CLIPS_PER_RUN = 40
 
 export type WarmUpSummary = {
-  /** Why nothing was looked at: no TV device in use, or another run has the work */
+  /** Why nothing was looked at: no TV has the app in use, or another run has the work */
   skipped: 'no-tv' | 'held' | null
   /** Clips asked for in full */
   made: number

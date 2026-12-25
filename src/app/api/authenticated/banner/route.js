@@ -2,7 +2,6 @@ import { approvedGate } from '@src/lib/roles/gates'
 import { libraryAccessFor } from '@src/lib/roles/libraryAccess'
 import { bannerMovieForClients, fetchBannerMediaForClips, fetchFlatBannerMedia } from '@src/utils/cache/bannerData'
 import { chooseMovieClip } from '@src/utils/jit/clipSource'
-import { noteTvBannerRequest } from '@src/lib/clipWarmUp/record'
 // ETag support for HTTP caching
 import { generateETag, hasMatchingETag, createNotModifiedResponse, createCacheHeaders } from '@src/utils/cache/etagHelpers'
 
@@ -58,9 +57,8 @@ export const GET = async (req) => {
   }
 
   let processedMediaResult = mediaResult
+  // The app sends isTVdevice=true from a phone too, whose banner ignores the clips
   if (isTVdevice && Array.isArray(mediaResult)) {
-    // Clips are made ahead of time only where a TV device plays them
-    noteTvBannerRequest()
     processedMediaResult = []
     // One at a time: the first movie may probe the transcoder's health, and the
     // rest read that answer from its cache

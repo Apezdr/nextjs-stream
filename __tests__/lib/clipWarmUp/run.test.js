@@ -35,11 +35,19 @@ const { FRESH_FOR_MS, MAX_CLIPS_PER_RUN, runClipWarmUp } = require('@src/lib/cli
 const { LEASE_MS, TV_IN_USE_MS } = require('@src/lib/clipWarmUp/record')
 const { RUN_EVERY_MS } = require('@src/lib/clipWarmUp/schedule')
 const { _resetHealthCacheForTests } = require('@src/utils/jit/health')
+const { createPlaybackDeviceInfo } = require('@src/utils/deviceDetection')
 
 const ORIGIN = 'https://transcoder.example.com'
 const FEATURES = ['master-clip-window-v1', 'low-priority-v1', 'master-video-range-filter-v1']
 const HOUR = 60 * 60_000
 
+const TV = 'NextJSStreamTVApp/1.0.0 (android; tv; Brand Model)'
+const PHONE = 'NextJSStreamTVApp/1.0.0 (android; mobile; Brand Model)'
+const TV_BROWSER = 'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 WebAppManager'
+
+/** What the playback route stores of a write from this device. */
+const played = (userAgent, at = Date.now()) => ({ deviceInfo: createPlaybackDeviceInfo(userAgent), lastUpdated: new Date(at).toISOString() })
+const history = () => mockMongo.collection('Media', 'WatchHistory')
 const records = () => mockMongo.collection('app_config', 'clipWarmUp')
 const record = () => records().docs[0]
 const users = () => mockMongo.collection('Users', 'user')
@@ -69,7 +77,8 @@ beforeEach(async () => {
   _resetHealthCacheForTests()
   for (const key of Object.keys(mockBanners)) delete mockBanners[key]
   users().docs = [{ _id: 'u1', role: 'admin' }]
-  records().docs = [{ _id: 'banner', tvAskedAt: new Date().toISOString() }]
+  history().docs = [played(TV)]
+  records().docs = []
   asked = []
   segments = []
   answers = {}
@@ -104,22 +113,25 @@ afterEach(() => {
   global.fetch = realFetch
 })
 
-describe('where no TV device plays the clips', () => {
+describe('where no TV plays the clips', () => {
   it.each([
-    ['nobody has ever asked for the TV banner', () => (records().docs = [])],
-    ['the last one asked over two weeks ago', () => (record().tvAskedAt = new Date(Date.now() - TV_IN_USE_MS - 1000).toISOString())],
-  ])('nothing is made or even looked up: %s', async (_when, setUp) => {
+    ['nothing was ever played', () => []],
+    ['only the phone app is used: it asks for the same banner, and shows no clip', () => [played(PHONE)]],
+    ['the TV is only used for the website', () => [played(TV_BROWSER)]],
+    ['the app was last used on a TV over two weeks ago', () => [played(TV, Date.now() - TV_IN_USE_MS - 1000), played(PHONE)]],
+  ])('nothing is made or even looked up: %s', async (_when, rows) => {
     mockBanners.all = [onTranscoder('a'), onProcessor('b')]
-    setUp()
+    history().docs = rows()
 
     expect(await run()).toEqual({ ...NOTHING, skipped: 'no-tv' })
     expect(global.fetch).not.toHaveBeenCalled()
     expect(mockQueryBannerMovies).not.toHaveBeenCalled()
+    expect(records().docs).toEqual([])
   })
 
-  it('a TV device two weeks ago still counts', async () => {
+  it('a TV two weeks ago still counts', async () => {
     mockBanners.all = [onProcessor('a')]
-    record().tvAskedAt = new Date(Date.now() - TV_IN_USE_MS + 1000).toISOString()
+    history().docs = [played(PHONE), played(TV, Date.now() - TV_IN_USE_MS + 1000)]
     expect(await run()).toMatchObject({ skipped: null, made: 1 })
   })
 })
@@ -180,7 +192,6 @@ describe('who makes each clip', () => {
     asked = []
     expect(await run()).toEqual({ ...NOTHING, fresh: 2 })
     jest.setSystemTime(Date.now() + RUN_EVERY_MS)
-    record().tvAskedAt = new Date().toISOString()
     await run()
     expect(asked.sort()).toEqual(['p:a', 't:b'])
   })
@@ -301,7 +312,7 @@ describe('one run at a time, whichever process it is in', () => {
 
   it('the work of a process that was cut off is taken up once its lease has run out', async () => {
     mockBanners.all = [onProcessor('a')]
-    Object.assign(record(), { leaseOwner: 'gone', leaseUntil: new Date(Date.now() + LEASE_MS).toISOString() })
+    records().docs = [{ _id: 'banner', leaseOwner: 'gone', leaseUntil: new Date(Date.now() + LEASE_MS).toISOString() }]
     expect(await run()).toMatchObject({ skipped: 'held' })
 
     jest.setSystemTime(Date.now() + LEASE_MS)
