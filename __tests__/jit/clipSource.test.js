@@ -14,7 +14,7 @@ jest.mock('@src/lib/logger', () => ({
   createLogger: () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }),
 }))
 
-import { REFUSED_FOR_MS, chooseMovieClip, rememberRefusedClip } from '@src/utils/jit/clipSource'
+import { chooseMovieClip, leaveClipsToProcessor } from '@src/utils/jit/clipSource'
 import { _resetHealthCacheForTests, invalidateTranscoderHealthCache } from '@src/utils/jit/health'
 
 const ORIGIN = 'https://transcoder.example.com'
@@ -40,7 +40,7 @@ const realFetch = global.fetch
 
 beforeEach(() => {
   mockSettings.mode = 'prefer'
-  delete globalThis[Symbol.for('nextjs-stream.jit.refusedClips')]
+  leaveClipsToProcessor([])
   _resetHealthCacheForTests()
   global.fetch = answering({ status: 'healthy', features: FEATURES })
 })
@@ -207,40 +207,45 @@ describe('for a caller with somebody waiting (healthWithinMs)', () => {
   })
 })
 
-describe('a clip the transcoder has refused', () => {
-  it('goes to the processor for a day, and the other clips stay', async () => {
+describe('a clip the transcoder did not make when asked', () => {
+  const OTHER = `${ORIGIN}/stream/b3RoZXI/master.m3u8`
+
+  it('is the processor’s, and says what it stands in for; the other clips stay', async () => {
+    leaveClipsToProcessor([FROM_TRANSCODER.url])
+
+    expect(await chooseMovieClip(movie())).toEqual({ ...FROM_PROCESSOR, insteadOf: FROM_TRANSCODER.url })
+    expect((await chooseMovieClip(movie({ jitUrl: OTHER }))).source).toBe('transcoder')
+  })
+
+  it('stays the processor’s however long it takes until somebody has seen the transcoder make it', async () => {
     jest.useFakeTimers({ now: new Date('2026-12-25T12:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] })
-    const refused = await chooseMovieClip(movie())
-    rememberRefusedClip(refused.url)
-
-    expect(await chooseMovieClip(movie())).toEqual(FROM_PROCESSOR)
-    expect((await chooseMovieClip(movie({ jitUrl: `${ORIGIN}/stream/b3RoZXI/master.m3u8` }))).source).toBe('transcoder')
-
-    jest.setSystemTime(Date.now() + REFUSED_FOR_MS - 1000)
+    leaveClipsToProcessor([FROM_TRANSCODER.url])
+    jest.setSystemTime(Date.now() + 30 * 24 * 60 * 60_000)
     expect((await chooseMovieClip(movie())).source).toBe('processor')
-    jest.setSystemTime(Date.now() + 1000)
+
+    // Each list takes the place of the last
+    leaveClipsToProcessor([])
     expect(await chooseMovieClip(movie())).toEqual(FROM_TRANSCODER)
   })
 
+  it('stands in for nothing while the transcoder could not be asked anyway', async () => {
+    leaveClipsToProcessor([FROM_TRANSCODER.url])
+    global.fetch = answering({}, 503)
+    expect(await chooseMovieClip(movie())).toEqual(FROM_PROCESSOR)
+  })
+
   it('is asked for again once its range changed', async () => {
-    rememberRefusedClip((await chooseMovieClip(movie())).url)
+    leaveClipsToProcessor([FROM_TRANSCODER.url])
     expect((await chooseMovieClip(movie({ duration: 22 * 60 * 1000 }))).source).toBe('transcoder')
   })
 
   it('is known to every copy of the module: the build loads one per bundle', async () => {
-    rememberRefusedClip(FROM_TRANSCODER.url)
+    leaveClipsToProcessor([FROM_TRANSCODER.url])
     let otherCopy
     jest.isolateModules(() => {
       otherCopy = require('@src/utils/jit/clipSource')
     })
     expect(otherCopy.chooseMovieClip).not.toBe(chooseMovieClip)
-    expect(await otherCopy.chooseMovieClip(movie())).toEqual(FROM_PROCESSOR)
-  })
-
-  it('does not pile up: the oldest refusal is forgotten past a limit', async () => {
-    rememberRefusedClip(FROM_TRANSCODER.url)
-    for (let n = 0; n < 500; n++) rememberRefusedClip(`${ORIGIN}/stream/${n}/master.m3u8`)
-    expect(await chooseMovieClip(movie())).toEqual(FROM_TRANSCODER)
-    expect(globalThis[Symbol.for('nextjs-stream.jit.refusedClips')].size).toBe(500)
+    expect((await otherCopy.chooseMovieClip(movie())).source).toBe('processor')
   })
 })

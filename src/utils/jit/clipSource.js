@@ -11,7 +11,7 @@
  * - its transcoder is healthy and advertises every feature a clip needs. Older
  *   ones ignore the parameters they don't know and would answer with the
  *   whole title, which no status code gives away;
- * - it has not refused this clip lately (rememberRefusedClip).
+ * - it did not fail to make this clip when last asked (leaveClipsToProcessor).
  *
  * Two tests playback makes (preference.js) don't apply to a clip:
  *
@@ -31,42 +31,25 @@ import { getEffectiveJitServeMode } from './preference'
 
 const CLIP_FEATURES = ['master-clip-window-v1', 'low-priority-v1', 'master-video-range-filter-v1']
 
-/** How long a refused clip stays with the media processor before the transcoder is asked again. */
-export const REFUSED_FOR_MS = 24 * 60 * 60 * 1000
-
-/** Far above what the banners of every scope hold; the oldest refusal goes first. */
-const MAX_REFUSED = 500
-
-// On globalThis: the warm-up that learns of a refusal is loaded by the
-// instrumentation hook, and the route that needs to know by its own bundle.
-const REFUSED = Symbol.for('nextjs-stream.jit.refusedClips')
-
-/** @returns {Map<string, number>} transcoder clip URL -> when it was refused */
-function refusedClips() {
-  return (globalThis[REFUSED] ??= new Map())
-}
+// On globalThis: the warm-up that finds out is loaded by the instrumentation
+// hook, and the route that needs to know by its own bundle.
+const LEFT = Symbol.for('nextjs-stream.jit.clipsLeftToProcessor')
 
 /**
- * The transcoder answered this clip's master with a refusal that asking again
- * won't change. Keyed on the whole URL, so a title whose window moves (a
- * different cut, with another length) is asked for afresh. In memory only: a
- * restart asks once more, and the warm-up finds out again.
+ * The clips their transcoder was asked for and did not make: all of them, in
+ * place of the ones given before. The media processor makes them until the
+ * warm-up has seen the transcoder do it (src/lib/clipWarmUp/run.ts keeps the
+ * list, and decides when to ask again). There is no expiry here, since time
+ * passing says nothing about a clip, and whoever asked next would be the one to
+ * find out.
  *
- * @param {string} url - A clip URL chooseMovieClip gave with source `transcoder`.
+ * Whole URLs, so a title whose window moves (a different cut, with another
+ * length) is asked for afresh.
+ *
+ * @param {Iterable<string>} urls - Clip URLs chooseMovieClip gave with source `transcoder`.
  */
-export function rememberRefusedClip(url, now = Date.now()) {
-  const refused = refusedClips()
-  refused.delete(url)
-  refused.set(url, now)
-  if (refused.size > MAX_REFUSED) refused.delete(refused.keys().next().value)
-}
-
-function isRefused(url, now = Date.now()) {
-  const refusedAt = refusedClips().get(url)
-  if (refusedAt === undefined) return false
-  if (now - refusedAt < REFUSED_FOR_MS) return true
-  refusedClips().delete(url)
-  return false
+export function leaveClipsToProcessor(urls) {
+  globalThis[LEFT] = new Set(urls)
 }
 
 /**
@@ -99,7 +82,6 @@ async function transcoderClip(movie, healthWithinMs) {
 
   if ((await getEffectiveJitServeMode()) === 'off') return null
   if ((await resolveJitOverride(movie)) === 'off') return null
-  if (isRefused(url.href)) return null
 
   const healthy = healthWithinMs ? isTranscoderHealthyWithin(url.origin, healthWithinMs) : isTranscoderHealthy(url.origin)
   if (!(await healthy)) return null
@@ -119,13 +101,17 @@ async function transcoderClip(movie, healthWithinMs) {
  * @param {number} [options.healthWithinMs] - For a caller with somebody
  *   waiting: a transcoder that has not said how it is by then doesn't make the
  *   clip (isTranscoderHealthyWithin).
- * @returns {Promise<{ url: string, source: 'transcoder'|'processor' }|null>}
- *   Null when there is no clip to ask for (generateClipVideoURL).
+ * @returns {Promise<{ url: string, source: 'transcoder'|'processor', insteadOf?: string }|null>}
+ *   `insteadOf` is the transcoder's URL for a clip left to the processor, for
+ *   the warm-up to try again; never for a client. Null when there is no clip to
+ *   ask for (generateClipVideoURL).
  */
 export async function chooseMovieClip(movie, { healthWithinMs } = {}) {
   const fromTranscoder = await transcoderClip(movie, healthWithinMs)
-  if (fromTranscoder) return { url: fromTranscoder, source: 'transcoder' }
+  const left = fromTranscoder !== null && !!globalThis[LEFT]?.has(fromTranscoder)
+  if (fromTranscoder && !left) return { url: fromTranscoder, source: 'transcoder' }
 
   const fromProcessor = generateClipVideoURL(movie, 'movie', movie?.originalTitle || movie?.title, true)
-  return fromProcessor ? { url: fromProcessor, source: 'processor' } : null
+  if (!fromProcessor) return null
+  return { url: fromProcessor, source: 'processor', ...(left && { insteadOf: fromTranscoder }) }
 }

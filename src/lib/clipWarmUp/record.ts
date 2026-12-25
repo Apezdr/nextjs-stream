@@ -3,7 +3,9 @@
 // app_config.clipWarmUp:
 // - which run holds the work, and until when: one at a time, whichever
 //   process it runs in;
-// - when each clip was last asked for, by a hash of its URL.
+// - when each clip was last asked for, by a hash of its URL;
+// - which clips the transcoder did not make, so that after a restart a TV is
+//   not sent back to them.
 // And who it is for: a TV with the app on it (tvInUse).
 import { createHash, randomUUID } from 'node:crypto'
 import clientPromise from '@src/lib/mongodb'
@@ -23,6 +25,15 @@ interface WarmUpRecord {
   leaseOwner?: string
   leaseUntil?: Date
   askedFor?: Record<string, Date>
+  leftToProcessor?: Array<{ movieId: string; url: string; askAgainAt: Date }>
+}
+
+/** What the banners hold now; the rest is forgotten. */
+export interface OnBanners {
+  /** clipKey of every clip */
+  clips: Set<string>
+  /** Every movie's id */
+  movies: Set<string>
 }
 
 const RECORD = 'banner'
@@ -62,13 +73,18 @@ export const clipKey = (url: string): string => createHash('sha256').update(url)
 /** The work, held by one run. */
 export class HeldWork {
   private readonly asked = new Map<string, number>()
+  /** Movie id -> its clip at the transcoder, which did not make it, and when to ask for it again. */
+  private readonly left = new Map<string, { url: string; askAgainAt: number }>()
   private renewAt = Date.now() + RENEW_AFTER_MS
 
   constructor(
     private readonly owner: string,
-    askedFor: Record<string, Date> = {}
+    { askedFor = {}, leftToProcessor = [] }: Pick<WarmUpRecord, 'askedFor' | 'leftToProcessor'> = {}
   ) {
     for (const [key, at] of Object.entries(askedFor)) this.asked.set(key, new Date(at).getTime())
+    for (const { movieId, url, askAgainAt } of leftToProcessor) {
+      this.left.set(movieId, { url, askAgainAt: new Date(askAgainAt).getTime() })
+    }
   }
 
   /** When the clip was last asked for, in this run or an earlier one; 0 for never. */
@@ -96,11 +112,43 @@ export class HeldWork {
     this.renewAt = now + RENEW_AFTER_MS
   }
 
-  /** Lets go of the work, and forgets the clips outside `onBanners` when given. */
-  async release(onBanners?: ReadonlySet<string>): Promise<void> {
-    const kept = [...this.asked].filter(([key]) => !onBanners || onBanners.has(key))
+  /** The transcoder's URLs of the clips it did not make. */
+  leftToProcessor(): string[] {
+    return [...this.left.values()].map(({ url }) => url)
+  }
+
+  /** Whether it is time to ask the transcoder again for a movie's clip that it did not make. */
+  mayAskAgain(movieId: string): boolean {
+    return Date.now() >= (this.left.get(movieId)?.askAgainAt ?? 0)
+  }
+
+  private leftAsStored() {
+    return [...this.left].map(([movieId, { url, askAgainAt }]) => ({ movieId, url, askAgainAt: new Date(askAgainAt) }))
+  }
+
+  /** The transcoder did not make this movie's clip: the processor's from now on. */
+  async leave(movieId: string, url: string, askAgainAt: number): Promise<void> {
+    this.left.set(movieId, { url, askAgainAt })
+    await this.write({ $set: { leftToProcessor: this.leftAsStored() } })
+  }
+
+  /** The transcoder made this movie's clip. */
+  async giveBack(movieId: string): Promise<void> {
+    if (this.left.delete(movieId)) await this.write({ $set: { leftToProcessor: this.leftAsStored() } })
+  }
+
+  /** Lets go of the work, and forgets what is no longer `onBanners`, when given. */
+  async release(onBanners?: OnBanners): Promise<void> {
+    if (onBanners) {
+      for (const key of this.asked.keys()) if (!onBanners.clips.has(key)) this.asked.delete(key)
+      // By movie: a transcoder that is down just now offers no clip to go by
+      for (const id of this.left.keys()) if (!onBanners.movies.has(id)) this.left.delete(id)
+    }
     await this.write({
-      $set: { askedFor: Object.fromEntries(kept.map(([key, at]) => [key, new Date(at)])) },
+      $set: {
+        askedFor: Object.fromEntries([...this.asked].map(([key, at]) => [key, new Date(at)])),
+        leftToProcessor: this.leftAsStored(),
+      },
       $unset: { leaseOwner: '', leaseUntil: '' },
     })
   }
@@ -123,5 +171,5 @@ export async function takeWork(): Promise<HeldWork | 'no-tv' | 'held'> {
     { _id: RECORD, $or: [{ leaseUntil: { $exists: false } }, { leaseUntil: { $lte: new Date(now) } }] },
     { $set: { leaseOwner: owner, leaseUntil: new Date(now + LEASE_MS) } }
   )
-  return taken ? new HeldWork(owner, taken.askedFor) : 'held'
+  return taken ? new HeldWork(owner, taken) : 'held'
 }

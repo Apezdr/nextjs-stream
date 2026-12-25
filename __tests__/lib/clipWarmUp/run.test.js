@@ -32,6 +32,7 @@ const mockQueryBannerMovies = jest.fn(async (access) => mockBanners[access.id])
 jest.mock('@src/utils/flatDatabaseUtils', () => ({ queryBannerMovies: (access) => mockQueryBannerMovies(access) }))
 
 const { FRESH_FOR_MS, MAX_CLIPS_PER_RUN, runClipWarmUp } = require('@src/lib/clipWarmUp/run')
+const { chooseMovieClip } = require('@src/utils/jit/clipSource')
 const { LEASE_MS, TV_IN_USE_MS } = require('@src/lib/clipWarmUp/record')
 const { RUN_EVERY_MS } = require('@src/lib/clipWarmUp/schedule')
 const { _resetHealthCacheForTests } = require('@src/utils/jit/health')
@@ -63,6 +64,14 @@ let answers
 let features
 const realFetch = global.fetch
 
+/** What a TV asking for the banner is given for the movie, now. */
+const servedBy = async (movie) => (await chooseMovieClip(movie)).source
+/** The process starts again: what it held in memory is gone. */
+const restart = () => {
+  delete globalThis[Symbol.for('nextjs-stream.jit.clipsLeftToProcessor')]
+  _resetHealthCacheForTests()
+}
+
 const wait = jest.fn(async () => {})
 const run = () => runClipWarmUp({ wait })
 const NOTHING = { skipped: null, made: 0, fresh: 0, failed: 0, left: 0 }
@@ -73,8 +82,7 @@ beforeEach(async () => {
     now: new Date('2026-12-25T12:00:00Z'),
     doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'],
   })
-  delete globalThis[Symbol.for('nextjs-stream.jit.refusedClips')]
-  _resetHealthCacheForTests()
+  restart()
   for (const key of Object.keys(mockBanners)) delete mockBanners[key]
   users().docs = [{ _id: 'u1', role: 'admin' }]
   history().docs = [played(TV)]
@@ -182,32 +190,124 @@ describe('who makes each clip', () => {
     expect(asked).toEqual(['p:a'])
   })
 
-  it('the processor, at once and from then on, for a clip the transcoder refuses', async () => {
-    mockBanners.all = [onTranscoder('a'), onTranscoder('b')]
-    answers['t:a'] = [406]
+})
+
+describe('a clip the transcoder does not make', () => {
+  const forGood = (answer) => Array.from({ length: 100 }, () => answer)
+  const heartbeat = async () => {
+    jest.setSystemTime(Date.now() + RUN_EVERY_MS)
+    asked = []
+    return run()
+  }
+
+  it.each([
+    ['its master fails', 't:a', 500],
+    ['a segment fails', 's:a', 500],
+    ['a segment is refused', 's:a', 501],
+    ['nothing answers', 't:a', new Error('socket hang up')],
+  ])('is the processor’s from the same run on, for as long as it goes on: %s', async (_what, name, answer) => {
+    const [a, b] = [onTranscoder('a'), onTranscoder('b')]
+    mockBanners.all = [a, b]
+    answers[name] = forGood(answer)
 
     expect(await run()).toEqual({ ...NOTHING, made: 2 })
     expect(asked).toEqual(['t:a', 'p:a', 't:b'])
+    expect([await servedBy(a), await servedBy(b)]).toEqual(['processor', 'transcoder'])
 
-    asked = []
-    expect(await run()).toEqual({ ...NOTHING, fresh: 2 })
-    jest.setSystemTime(Date.now() + RUN_EVERY_MS)
+    // Each heartbeat tries the transcoder again, and the processor's clip is
+    // used as well, or it would be deleted under the TV that plays it
+    for (let day = 0; day < 3; day++) {
+      expect(await heartbeat()).toEqual({ ...NOTHING, made: 2 })
+      expect(asked.sort()).toEqual(['p:a', 't:a', 't:b'])
+      expect(await servedBy(a)).toBe('processor')
+    }
+  })
+
+  it('goes back to the transcoder once a run has seen it made there, and not before', async () => {
+    const a = onTranscoder('a')
+    mockBanners.all = [a]
+    answers['s:a'] = [500]
     await run()
-    expect(asked.sort()).toEqual(['p:a', 't:b'])
+
+    jest.setSystemTime(Date.now() + RUN_EVERY_MS - 1000)
+    expect(await servedBy(a)).toBe('processor')
+    jest.setSystemTime(Date.now() + 1000)
+    asked = []
+    expect(await run()).toEqual({ ...NOTHING, made: 1 })
+    expect(asked).toEqual(['t:a'])
+    expect(await servedBy(a)).toBe('transcoder')
+    expect(record().leftToProcessor).toEqual([])
+  })
+
+  it('is not asked of a transcoder that refused it for a day, and a TV is not sent there when the day is over', async () => {
+    const a = onTranscoder('a')
+    mockBanners.all = [a]
+    answers['t:a'] = [406, 406]
+    expect(await run()).toEqual({ ...NOTHING, made: 1 })
+    expect(asked).toEqual(['t:a', 'p:a'])
+
+    for (let beat = 1; beat < 6; beat++) {
+      await heartbeat()
+      expect(asked).toEqual(['p:a'])
+    }
+    jest.setSystemTime(Date.now() + RUN_EVERY_MS)
+    expect(await servedBy(a)).toBe('processor')
+    asked = []
+    await run()
+    expect(asked).toEqual(['t:a', 'p:a'])
+    expect(await servedBy(a)).toBe('processor')
+  })
+
+  it('is still known after a restart, once the first run has looked', async () => {
+    const a = onTranscoder('a')
+    mockBanners.all = [a]
+    answers['s:a'] = forGood(500)
+    await run()
+    restart()
+    asked = []
+
+    expect(await run()).toEqual({ ...NOTHING, fresh: 1 })
+    expect(asked).toEqual([])
+    expect(await servedBy(a)).toBe('processor')
+  })
+
+  it('is not forgotten because the transcoder was down during a run, only when the movie leaves the banners', async () => {
+    const a = onTranscoder('a')
+    mockBanners.all = [a, onProcessor('b')]
+    answers['s:a'] = forGood(500)
+    await run()
+
+    const up = features
+    features = []
+    _resetHealthCacheForTests()
+    await heartbeat()
+    expect(asked.sort()).toEqual(['p:a', 'p:b'])
+    features = up
+    _resetHealthCacheForTests()
+    expect(await servedBy(a)).toBe('processor')
+
+    mockBanners.all = [onProcessor('b')]
+    await run()
+    expect(record().leftToProcessor).toEqual([])
+  })
+
+  it('has its processor clip used when the transcoder is too busy to try again', async () => {
+    mockBanners.all = [onTranscoder('a')]
+    answers['s:a'] = [500, ...forGood(429)]
+    await run()
+    expect(await heartbeat()).toEqual({ ...NOTHING, made: 1 })
+    expect(asked).toEqual(['t:a', 'p:a'])
   })
 })
 
 describe('a clip that cannot be made', () => {
-  it.each([
-    ['its master fails', 't:a', 500],
-    ['a segment fails', 's:a', 500],
-    ['nothing answers', 't:a', new Error('socket hang up')],
-  ])('does not stop the rest: %s', async (_what, name, answer) => {
+  it('does not stop the rest', async () => {
     mockBanners.all = [onTranscoder('a'), onProcessor('b'), onTranscoder('c')]
-    answers[name] = [answer]
+    answers['s:a'] = [500]
+    answers['p:a'] = [500]
 
     expect(await run()).toEqual({ ...NOTHING, made: 2, failed: 1 })
-    expect(asked).toEqual(['t:a', 'p:b', 't:c'])
+    expect(asked).toEqual(['t:a', 'p:a', 'p:b', 't:c'])
   })
 
   it('does not stop the rest when even its maker is unknown', async () => {
@@ -229,9 +329,13 @@ describe('a clip that cannot be made', () => {
   it('is logged by the movie’s id, never by its title or a URL', async () => {
     mockBanners.all = [{ ...onTranscoder('a'), id: 'id-1' }]
     answers['s:a'] = [500]
+    answers['p:a'] = [new Error('connect ECONNREFUSED')]
     await run()
 
-    expect(mockLog.warn).toHaveBeenCalledWith({ movieId: 'id-1', source: 'transcoder', detail: 'segment: 500' }, expect.any(String))
+    expect(mockLog.warn.mock.calls).toEqual([
+      [{ movieId: 'id-1', detail: 'segment: 500' }, expect.stringContaining('transcoder')],
+      [{ movieId: 'id-1', detail: 'clip: Error' }, expect.stringContaining('media processor')],
+    ])
     const logged = JSON.stringify([mockLog.info, mockLog.warn, mockLog.error].flatMap((fn) => fn.mock.calls))
     expect(logged).not.toMatch(/https?:|Film/)
   })

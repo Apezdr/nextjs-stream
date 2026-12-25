@@ -9,6 +9,8 @@ import { suppressTracing } from '@opentelemetry/core'
 export interface Clip {
   url: string
   source: 'transcoder' | 'processor'
+  /** The transcoder's URL for a clip it did not make when last asked, which the processor makes meanwhile. */
+  insteadOf?: string
 }
 
 /**

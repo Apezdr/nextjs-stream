@@ -10,6 +10,12 @@
 // the media processor after thirty, or after a day when the clip is a copy of
 // the original. Runs are hours apart, so even a copy outlives a few missed ones.
 //
+// The transcoder can fail at a clip that the media processor can make: a file it
+// can't read, an encoder that gives up on it. Whatever it did not make when
+// asked, the processor makes in the same run, and the TV app is sent there until
+// a later run has seen the transcoder make it. So a TV is never the one to find
+// out.
+//
 // Nothing is made unless something was played lately in the app on a TV
 // (record.ts tvInUse): only the TV app's banner plays these clips.
 import { createLogger } from '@src/lib/logger'
@@ -17,9 +23,9 @@ import { userQueries } from '@src/lib/userQueries'
 import { libraryAccessFor } from '@src/lib/roles/libraryAccess'
 import type { LibraryAccess } from '@src/lib/roles/libraryScope'
 import { queryBannerMovies } from '@src/utils/flatDatabaseUtils'
-import { chooseMovieClip, rememberRefusedClip } from '@src/utils/jit/clipSource'
+import { chooseMovieClip, leaveClipsToProcessor } from '@src/utils/jit/clipSource'
 import { makeClip, type Clip, type Outcome } from './makeClip'
-import { LeaseLost, clipKey, takeWork, type HeldWork } from './record'
+import { LeaseLost, clipKey, takeWork, type HeldWork, type OnBanners } from './record'
 
 const log = createLogger('ClipWarmUp')
 
@@ -29,6 +35,13 @@ const log = createLogger('ClipWarmUp')
  * so each of those asks for every clip.
  */
 export const FRESH_FOR_MS = 3 * 60 * 60_000
+
+/**
+ * When the transcoder is asked again for a clip it did not make: at the next
+ * heartbeat when it failed, which a restart or a full disk also does, and after
+ * a day when it refused, which takes another file or another transcoder to change.
+ */
+const ASK_AGAIN_AFTER_MS = { failed: FRESH_FOR_MS, refused: 24 * 60 * 60_000 }
 
 /** Five banners with no movie in common. Past it, the clips never asked for go first, then the ones asked for longest ago. */
 export const MAX_CLIPS_PER_RUN = 40
@@ -99,16 +112,18 @@ async function clipOf(movie: BannerMovie): Promise<Clip | null> {
 }
 
 async function warmUp(work: HeldWork, wait: (ms: number) => Promise<void>, summary: WarmUpSummary) {
+  const tellTheBanner = () => leaveClipsToProcessor(work.leftToProcessor())
+  tellTheBanner()
   const { movies, complete } = await bannerMovies()
 
-  const onBanners = new Set<string>()
+  const onBanners: OnBanners = { clips: new Set(), movies: new Set(movies.map(({ id }) => id)) }
   const due: Array<{ movie: BannerMovie; askedAt: number }> = []
   const now = Date.now()
   for (const movie of movies) {
     const clip = await clipOf(movie)
     if (!clip) continue
     const key = clipKey(clip.url)
-    onBanners.add(key)
+    onBanners.clips.add(key)
     const askedAt = work.askedAt(key)
     if (now - askedAt < FRESH_FOR_MS) summary.fresh += 1
     else due.push({ movie, askedAt })
@@ -124,31 +139,53 @@ async function warmUp(work: HeldWork, wait: (ms: number) => Promise<void>, summa
   const busy = new Set<string>()
   const clipContext = { keep: () => work.keep(), wait }
 
+  const noteAsked = async (url: string) => {
+    const key = clipKey(url)
+    onBanners.clips.add(key)
+    await work.noteAsked(key)
+  }
+
+  const askTranscoder = async (movie: BannerMovie, url: string): Promise<Outcome> => {
+    const { origin } = new URL(url)
+    if (busy.has(origin)) return { result: 'busy' }
+    const outcome = await makeClip({ url, source: 'transcoder' }, clipContext)
+    const { result, detail } = outcome
+    if (result === 'busy') {
+      busy.add(origin)
+    } else if (result === 'made') {
+      await work.giveBack(movie.id)
+      await noteAsked(url)
+    } else {
+      await work.leave(movie.id, url, Date.now() + ASK_AGAIN_AFTER_MS[result])
+      const about = { movieId: movie.id, detail }
+      if (result === 'refused') log.info(about, 'The transcoder refused a banner clip; the media processor makes it')
+      else log.warn(about, 'The transcoder could not make a banner clip; the media processor makes it')
+    }
+    tellTheBanner()
+    return outcome
+  }
+
   // Chosen again as its turn comes: a run can take a while, and a transcoder
   // can go away meanwhile. What the TV app would be given is what is made
   const make = async (movie: BannerMovie): Promise<Outcome | null> => {
-    const clip = await clipOf(movie)
+    let clip = await clipOf(movie)
     if (!clip) return null
-    const transcoder = clip.source === 'transcoder' ? new URL(clip.url).origin : null
-    if (transcoder && busy.has(transcoder)) return { result: 'busy' }
+
+    const fromTranscoder = clip.source === 'transcoder' ? clip.url : clip.insteadOf
+    if (fromTranscoder && (clip.source === 'transcoder' || work.mayAskAgain(movie.id))) {
+      const outcome = await askTranscoder(movie, fromTranscoder)
+      if (outcome.result === 'made') return outcome
+      // The processor's by now, or already before: then a busy transcoder is no
+      // reason to let the clip the TV app plays go unused
+      clip = await clipOf(movie)
+      if (clip?.source !== 'processor') return outcome
+    }
 
     const outcome = await makeClip(clip, clipContext)
-    if (outcome.result === 'refused') {
-      rememberRefusedClip(clip.url)
-      log.info({ movieId: movie.id, detail: outcome.detail }, 'The transcoder refused a banner clip; the media processor makes it')
-      // Remembered, so this is the processor's
-      return make(movie)
-    }
-    if (transcoder && outcome.result === 'busy') {
-      busy.add(transcoder)
-      return outcome
-    }
     // Asked for, whatever came of it: one that fails is not tried again after every sync
-    const key = clipKey(clip.url)
-    onBanners.add(key)
-    await work.noteAsked(key)
+    await noteAsked(clip.url)
     if (outcome.result === 'failed') {
-      log.warn({ movieId: movie.id, source: clip.source, detail: outcome.detail }, 'A banner clip could not be made')
+      log.warn({ movieId: movie.id, detail: outcome.detail }, 'The media processor could not make a banner clip')
     }
     return outcome
   }
@@ -176,7 +213,7 @@ export async function runClipWarmUp({ wait = pause } = {}): Promise<WarmUpSummar
     const work = await takeWork()
     if (work === 'no-tv' || work === 'held') return { ...summary, skipped: work }
 
-    let onBanners: Set<string> | undefined
+    let onBanners: OnBanners | undefined
     try {
       onBanners = await warmUp(work, wait, summary)
     } finally {
