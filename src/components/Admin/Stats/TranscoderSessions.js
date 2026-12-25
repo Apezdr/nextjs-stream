@@ -11,6 +11,7 @@ import {
   gpuDisplayName,
   pipelineChips,
   groupSessions,
+  isLowPriority,
   titleLines,
   formatAge,
   speedTone,
@@ -332,7 +333,19 @@ const ROLE_BADGE = {
   current: 'bg-gray-100 text-gray-700',
   parked: 'bg-gray-100 text-gray-500',
 }
+// None for `background`: those carry the low-priority badge
 const ROLE_TEXT = { watching: 'Watching', current: 'Current', parked: 'Parked' }
+
+function LowPriorityBadge() {
+  return (
+    <span
+      className="rounded px-1.5 py-px text-[11px] font-medium bg-sky-50 text-sky-800"
+      title="Work asked for ahead of time, such as a preview clip. It gives way to anyone watching."
+    >
+      Low priority
+    </span>
+  )
+}
 
 function PlayheadLine({ p, single }) {
   const buffer = bufferLabel(p)
@@ -344,7 +357,8 @@ function PlayheadLine({ p, single }) {
   return (
     <div className={`text-xs ${parked ? 'text-gray-400' : 'text-gray-600'}`}>
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
-        {!single && <span className={`rounded px-1.5 py-px text-[11px] font-medium ${ROLE_BADGE[p.role]}`}>{ROLE_TEXT[p.role]}</span>}
+        {!single && ROLE_TEXT[p.role] && <span className={`rounded px-1.5 py-px text-[11px] font-medium ${ROLE_BADGE[p.role]}`}>{ROLE_TEXT[p.role]}</span>}
+        {isLowPriority(p) && <LowPriorityBadge />}
         <span>{work}</span>
         {p.kind === 'video' && p.source_width ? (
           <span className="text-gray-400">
@@ -390,6 +404,7 @@ function PlayheadLine({ p, single }) {
 function SessionGroup({ g }) {
   const { title, subtitle } = titleLines(g.lead)
   const audio = [...new Set(g.audio.map((a) => encoderLabel(a.encoder)))].join(', ')
+  const lowAudio = g.audio.filter(isLowPriority).length
   const watcher = g.viewers.find((v) => v.state === 'playing') ?? g.viewers[0]
   return (
     <li className="py-3 space-y-1.5">
@@ -411,6 +426,7 @@ function SessionGroup({ g }) {
       {g.audio.length > 0 && (
         <div className="text-xs text-gray-400">
           Audio · {audio} · {g.audio.length === 1 ? '1 rendition' : `${g.audio.length} renditions`}
+          {lowAudio > 0 && ` · ${lowAudio === g.audio.length ? '' : `${lowAudio} `}low priority`}
         </div>
       )}
     </li>

@@ -160,7 +160,7 @@ To implement the NextJS-Stream app, follow these steps:
 
    ## Transcoder admin API (optional)
 
-   The admin dashboard's **Transcoder** card shows what each file server's [jit-transcoder](https://github.com/Apezdr/jit-transcoder) is doing: encoder load, every live session joined to its title and viewer, its speed and buffer, and the GPU's busy, clock, power and temperature. The app reads it from the transcoder's `GET /admin/sessions`, which needs a key. The transcoder can run on any host the app can reach; nothing here assumes the two share a machine or a network.
+   The admin dashboard's **Transcoder** card shows what each file server's [jit-transcoder](https://github.com/Apezdr/jit-transcoder) is doing: encoder load, every live session joined to its title and viewer, its speed and buffer, which sessions are low-priority work, and the GPU's busy, clock, power and temperature. The app reads it from the transcoder's `GET /admin/sessions`, which needs a key. The transcoder can run on any host the app can reach; nothing here assumes the two share a machine or a network.
 
    Per file server, with that server's usual suffix (none for the default server, `_2`, `_3`, …):
 

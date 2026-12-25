@@ -2,6 +2,7 @@ import {
   gpuDisplayName,
   pipelineChips,
   groupSessions,
+  isLowPriority,
   titleLines,
   formatAge,
   speedTone,
@@ -68,10 +69,24 @@ describe('groupSessions', () => {
     expect(a.lead.id).toBe(1)
   })
 
+  test('low-priority work that is behind keeps nobody waiting: its title is not moved to the front', () => {
+    const behind = { ahead: -2, age_ms: 10 }
+    const order = (priority) =>
+      groupSessions([s(1, 'video', 'a', { age_ms: 90_000 }), s(2, 'video', 'b', { ...behind, priority })]).map((g) => g.key)
+    expect(order('low')).toEqual(['a', 'b'])
+    expect(order('normal')).toEqual(['b', 'a'])
+    // An older transcoder reports no priority
+    expect(order(undefined)).toEqual(['b', 'a'])
+  })
+
   test('an audio-only title still has a lead', () => {
     expect(groupSessions([s(9, 'audio', 'c')])[0].lead.id).toBe(9)
     expect(groupSessions(undefined)).toEqual([])
   })
+})
+
+test('only a session reported as low is low priority', () => {
+  expect([{ priority: 'low' }, { priority: 'normal' }, {}, null].map(isLowPriority)).toEqual([true, false, false, false])
 })
 
 test('titleLines reads movies, episodes and unmatched files', () => {
@@ -119,6 +134,13 @@ test('the most recently served playhead is the one being watched; the others are
   expect(g.playheads.map((x) => [x.id, x.role])).toEqual([[2, 'watching'], [1, 'parked']])
   const [solo] = groupSessions([{ ...p(3, 10), viewers: [] }])
   expect(solo.playheads[0].role).toBe('current')
+})
+
+test('low-priority work beside a viewer is neither what they watch nor a slot they left', () => {
+  const p = (id, idle_ms, priority) => ({ id, kind: 'video', videoId: 'a', path_key: 'ka', idle_ms, priority, viewers: [{ name: 'Sam' }] })
+  const roles = (...sessions) => groupSessions(sessions)[0].playheads.map((x) => [x.id, x.role])
+  expect(roles(p(1, 400, 'normal'), p(2, 10, 'low'), p(3, 90_000, 'normal'))).toEqual([[1, 'watching'], [2, 'background'], [3, 'parked']])
+  expect(roles(p(4, 10, 'low'))).toEqual([[4, 'background']])
 })
 
 test('position, clock, bytes, engines, rungs and problems read in plain words', () => {
