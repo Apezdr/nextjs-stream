@@ -49,7 +49,12 @@ const READ = [
 ]
 const CLIPS = {
   m1: { url: 'https://transcoder.example.com/stream/a2V5/master.m3u8?range=sdr&start=3200&end=3250&priority=low', source: 'transcoder' },
-  m2: { url: 'https://default.example.com/node/videoClip/movie/Second?start=3200&end=3250&useOriginalVideo=true', source: 'processor' },
+  m2: {
+    url: 'https://default.example.com/node/videoClip/movie/Second?start=3200&end=3250&useOriginalVideo=true',
+    source: 'processor',
+    // For the warm-up only: a client sent it would have a link known to be dead
+    insteadOf: 'https://transcoder.example.com/stream/bTI/master.m3u8?range=sdr&start=3200&end=3250&priority=low',
+  },
 }
 
 const get = (query = '') => GET(new Request(`https://cinema.example/api/authenticated/banner${query}`))
