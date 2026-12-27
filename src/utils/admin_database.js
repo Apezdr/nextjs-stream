@@ -78,6 +78,26 @@ export class AutoCaptionsManager {
   }
 }
 
+/** Whether the media processors check new captions against their films. They read the same document. */
+export class CaptionCheckManager {
+  async getCaptionCheck() {
+    const client = await clientPromise
+    const doc = await client
+      .db('app_config')
+      .collection('settings')
+      .findOne({ name: 'captionCheck' })
+    return { enabled: doc?.value?.enabled === true }
+  }
+
+  async setCaptionCheck({ enabled }) {
+    const client = await clientPromise
+    await client
+      .db('app_config')
+      .collection('settings')
+      .updateOne({ name: 'captionCheck' }, { $set: { 'value.enabled': enabled } }, { upsert: true })
+  }
+}
+
 const JIT_SERVE_DEFAULTS = Object.freeze({
   // null = no runtime override; the serve layer falls back to the
   // JIT_SERVE_MODE env var (and its own 'rescue' default).

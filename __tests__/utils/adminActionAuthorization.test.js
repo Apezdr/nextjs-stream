@@ -33,6 +33,7 @@ const mockSettingsWrites = {
   setAutoSync: jest.fn(),
   setJitServeSettings: jest.fn(),
   setAutoCaptions: jest.fn(),
+  setCaptionCheck: jest.fn(),
 }
 jest.mock('@src/utils/admin_database', () => ({
   SyncAggressivenessManager: jest.fn(() => ({
@@ -43,6 +44,7 @@ jest.mock('@src/utils/admin_database', () => ({
     setJitServeSettings: mockSettingsWrites.setJitServeSettings,
   })),
   AutoCaptionsManager: jest.fn(() => ({ setAutoCaptions: mockSettingsWrites.setAutoCaptions })),
+  CaptionCheckManager: jest.fn(() => ({ setCaptionCheck: mockSettingsWrites.setCaptionCheck })),
 }))
 
 const mockRevalidatePath = jest.fn()
@@ -150,6 +152,7 @@ test('finds every admin action it is meant to cover', () => {
       'setKeptAction',
       'updateAutoCaptions',
       'updateAutomaticSync',
+      'updateCaptionCheck',
       'updateJitServeSettings',
       'updateSyncAggressiveness',
       'updateUserApprovedFlag',

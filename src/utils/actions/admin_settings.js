@@ -6,6 +6,7 @@ import {
   AutoSyncManager,
   SyncAggressivenessManager,
   AutoCaptionsManager,
+  CaptionCheckManager,
   JitServeSettingsManager,
 } from '@src/utils/admin_database'
 import { invalidateCachedJitServeSettings } from '@src/utils/jit/serveSettings'
@@ -17,6 +18,7 @@ import { getCaptionServers } from '@src/lib/captions/captionServers'
 const autoSyncManager = new AutoSyncManager()
 const syncAgressivenessManager = new SyncAggressivenessManager()
 const autoCaptionsManager = new AutoCaptionsManager()
+const captionCheckManager = new CaptionCheckManager()
 const jitServeSettingsManager = new JitServeSettingsManager()
 
 const ALLOWED_LANG_CODES = new Set([
@@ -124,4 +126,13 @@ export async function updateAutoCaptions(formData) {
   // The page also shows how far each server is with the model.
   refresh()
   return {}
+}
+
+/** Turn the check of new captions on or off, for every media processor. */
+export async function updateCaptionCheck(formData) {
+  'use server'
+  await adminGate.action()
+
+  await captionCheckManager.setCaptionCheck({ enabled: formData.get('enabled') === 'true' })
+  refresh()
 }

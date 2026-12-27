@@ -14,7 +14,13 @@ import {
   syncMoviesURL,
   syncTVURL,
 } from '@src/utils/config'
-import { AutoSyncManager, AutoCaptionsManager, JitServeSettingsManager, getLastSynced } from './admin_database'
+import {
+  AutoSyncManager,
+  AutoCaptionsManager,
+  CaptionCheckManager,
+  JitServeSettingsManager,
+  getLastSynced,
+} from './admin_database'
 import { formatServerLabel } from '@src/utils/serverLabel'
 
 async function getFileServerImportSettings() {
@@ -27,6 +33,7 @@ async function getFileServerImportSettings() {
 
 const autoSync = new AutoSyncManager()
 const autoCaptions = new AutoCaptionsManager()
+const captionCheck = new CaptionCheckManager()
 const jitServe = new JitServeSettingsManager()
 
 async function getServerSettings() {
@@ -35,6 +42,7 @@ async function getServerSettings() {
   const automaticSyncEnabled = await autoSync.getAutoSync()
   const jitServeConfig = await jitServe.getJitServeSettings()
   const autoCaptionsConfig = await autoCaptions.getAutoCaptions()
+  const captionCheckConfig = await captionCheck.getCaptionCheck()
   const servers = getAllServers()
   const webhookConfigs = await getAllWebhookConfigs()
   const webhookKeys = webhookConfigs.map((config) => ({
@@ -64,6 +72,7 @@ async function getServerSettings() {
     syncAggressiveness: 'Full',
     automaticSyncEnabled: automaticSyncEnabled,
     autoCaptionsConfig: autoCaptionsConfig,
+    captionCheckConfig: captionCheckConfig,
     jitServeConfig: jitServeConfig,
     lastSyncTime: lastSyncTime,
     automated: {

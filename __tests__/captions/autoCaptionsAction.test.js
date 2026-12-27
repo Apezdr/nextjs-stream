@@ -3,10 +3,12 @@ jest.mock('next/cache', () => ({ revalidatePath: jest.fn(), refresh: () => mockR
 
 const mockSetAutoCaptions = jest.fn()
 const mockGetAutoCaptions = jest.fn()
+const mockSetCaptionCheck = jest.fn()
 jest.mock('@src/utils/admin_database', () => ({
   AutoSyncManager: jest.fn(() => ({})),
   SyncAggressivenessManager: jest.fn(() => ({})),
   JitServeSettingsManager: jest.fn(() => ({})),
+  CaptionCheckManager: jest.fn(() => ({ setCaptionCheck: (value) => mockSetCaptionCheck(value) })),
   AutoCaptionsManager: jest.fn(() => ({
     getAutoCaptions: () => mockGetAutoCaptions(),
     setAutoCaptions: (value) => mockSetAutoCaptions(value),
@@ -19,7 +21,7 @@ jest.mock('@src/lib/roles/gates', () => ({ adminGate: { action: jest.fn().mockRe
 const mockGetCaptionServers = jest.fn()
 jest.mock('@src/lib/captions/captionServers', () => ({ getCaptionServers: () => mockGetCaptionServers() }))
 
-import { updateAutoCaptions } from '@src/utils/actions/admin_settings'
+import { updateAutoCaptions, updateCaptionCheck } from '@src/utils/actions/admin_settings'
 
 const model = (name, overrides = {}) => ({ name, label: name, multilingual: false, problem: null, warning: null, ...overrides })
 const form = ({ enabled = true, model: name = 'base.en', languages = ['en'] } = {}) => {
@@ -68,5 +70,15 @@ describe('updateAutoCaptions', () => {
     expect(await updateAutoCaptions(form({ enabled: false }))).toEqual({})
     expect(mockSetAutoCaptions).toHaveBeenCalledWith({ enabled: false, languages: ['en'], model: 'base.en' })
     expect((await updateAutoCaptions(form({ model: 'big' }))).error).toMatch(/offers this caption model/)
+  })
+})
+
+describe('updateCaptionCheck', () => {
+  it.each(['true', 'false'])('saves %s and refreshes the page', async (enabled) => {
+    const data = new FormData()
+    data.set('enabled', enabled)
+    await updateCaptionCheck(data)
+    expect(mockSetCaptionCheck).toHaveBeenCalledWith({ enabled: enabled === 'true' })
+    expect(mockRefresh).toHaveBeenCalledTimes(1)
   })
 })
