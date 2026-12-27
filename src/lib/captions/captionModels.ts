@@ -28,6 +28,8 @@ export interface CaptionServer {
   status: string | null
   statusReason: string | null
   gpuBackend: string | null
+  /** The name of the model it makes captions with */
+  model: string | null
   models: ProcessorCaptionModel[]
 }
 

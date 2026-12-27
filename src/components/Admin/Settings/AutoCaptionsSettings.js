@@ -261,27 +261,44 @@ function ModelChoice({ choice, checked, disabled, onSelect }) {
   )
 }
 
-const STATUS_WORDS = {
-  disabled: 'captions are off',
-  unavailable: "can't make captions",
-  preparing: 'getting ready',
-  degraded: 'the last caption failed',
-  ready: 'ready',
-}
 const GPU_WORDS = { none: 'no GPU', vulkan: 'GPU (Vulkan)', cuda: 'GPU (CUDA)' }
+
+/** What a server's caption engine is doing, in words that name the model it is doing it with. */
+function describeEngine({ error, status, statusReason, gpuBackend, model }) {
+  if (error) return error
+  const gpu = GPU_WORDS[gpuBackend] ?? gpuBackend
+  const because = statusReason ? `. ${statusReason}` : ''
+  const name = model?.label ?? 'the chosen model'
+
+  switch (status) {
+    case 'ready':
+      return `ready to make captions with ${name}, ${gpu}`
+    case 'preparing': {
+      const size = model?.downloadBytes ? ` (${formatDownload(model.downloadBytes)})` : ''
+      const doing = model?.downloading ? `downloading ${name}${size} now` : `will start downloading ${name}${size} within a minute`
+      return `${doing}. A caption asked for before it is here waits for it. This line updates by itself.`
+    }
+    case 'disabled':
+      return `captions are off, ${gpu}${because}`
+    case 'unavailable':
+      return `can't make captions, ${gpu}${because}`
+    case 'degraded':
+      return `the last caption failed, ${gpu}${because}`
+    default:
+      return `${status}, ${gpu}${because}`
+  }
+}
 
 /** One line per server: whether its caption engine is ready, on what, and what is in the way. */
 function ServerLines({ servers }) {
   if (servers.length === 0) return null
   return (
     <ul className="space-y-1 text-xs text-gray-500" aria-label="Caption engine on each server">
-      {servers.map(({ id, label, error, status, statusReason, gpuBackend }) => {
-        const wrong = error || status === 'unavailable' || status === 'degraded'
-        const state = error ?? [STATUS_WORDS[status] ?? status, GPU_WORDS[gpuBackend] ?? gpuBackend].filter(Boolean).join(', ')
+      {servers.map((server) => {
+        const wrong = server.error || server.status === 'unavailable' || server.status === 'degraded'
         return (
-          <li key={id} className={wrong ? 'text-amber-700' : undefined}>
-            <span className="font-medium">{label}</span>: {state}
-            {statusReason && `. ${statusReason}`}
+          <li key={server.id} className={wrong ? 'text-amber-700' : undefined}>
+            <span className="font-medium">{server.label}</span>: {describeEngine(server)}
           </li>
         )
       })}
