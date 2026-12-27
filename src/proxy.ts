@@ -40,6 +40,7 @@ const SELF_CACHED_API_PREFIXES = [
   '/api/authenticated/horizontal-list',
   '/api/authenticated/sync/positions',
   '/api/authenticated/watchlist',
+  '/api/authenticated/media/cast',
 ]
 
 // Next's built-in optimizer reads its parameters from the raw request, which
