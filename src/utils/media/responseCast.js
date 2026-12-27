@@ -1,11 +1,11 @@
 /**
  * The cast a /api/authenticated/media response carries.
  *
- * A show's `cast` merges its main cast with every episode's guest stars: 907
- * people and 382 KB for a long-running show on the owner's server, sent again
- * with every episode. Clients show at most a rail of 24 (the web's CastRail,
- * the popup grid, the TV app's 10), so the API sends the first
- * RESPONSE_CAST_LIMIT, main cast first, and the full count beside them for a
+ * A show's `cast` is the whole series', guest stars included (TMDB's aggregate
+ * credits): 907 people and 382 KB for a long-running show on the owner's
+ * server, sent again with every episode. Clients show at most a rail of 24
+ * (the web's CastRail, the popup grid, the TV app's 10), so the API sends the
+ * first RESPONSE_CAST_LIMIT and the full count beside them for a
  * "See all N". The rest of a list is asked for a page at a time
  * (/api/authenticated/media/cast, castPage below). The server-rendered title
  * pages read the database directly (getFlatRequestedMedia) and hold it whole.

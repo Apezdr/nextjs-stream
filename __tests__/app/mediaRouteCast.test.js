@@ -3,8 +3,8 @@
  *
  * Every payload /api/authenticated/media sends carries at most 24 cast members
  * and the count: the TV-device shape, the popup's card shape, the flat GET and
- * the POST the web layouts use. A long show's cast (main cast plus every
- * episode's guest stars) was 907 people and 382 KB.
+ * the POST the web layouts use. A long show's cast (the whole series', guest
+ * stars included) was 907 people and 382 KB.
  */
 
 jest.mock('@src/lib/roles/gates', () => ({

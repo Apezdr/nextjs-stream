@@ -2292,45 +2292,10 @@ export async function getFlatRequestedMedia({
           result.foundByTitleFallback = foundByTitleFallback // Indicate it was found by originalTitle
         }
 
-        // Add cast data if available
+        // The whole series' cast, guest stars included: the processor stores
+        // TMDB's aggregate credits
         if (result.metadata?.cast) {
-          // Collect all guest stars from episodes
-          const compiledGuestStarsMap = new Map()
-
-          // First fetch all episodes with guest stars
-          const episodes = await db
-            // library-scope: the guest stars of a show already checked in scope
-            .collection('FlatEpisodes')
-            .find({
-              showId: new ObjectId(result.id),
-              'metadata.guest_stars': { $exists: true, $ne: [] },
-            })
-            .project({ 'metadata.guest_stars': 1 })
-            .toArray()
-
-          // Process guest stars
-          episodes.forEach((episode) => {
-            if (episode.metadata?.guest_stars) {
-              episode.metadata.guest_stars.forEach((castMember) => {
-                if (!compiledGuestStarsMap.has(castMember.id)) {
-                  compiledGuestStarsMap.set(castMember.id, castMember)
-                }
-              })
-            }
-          })
-
-          // Combine the main cast with the unique guest stars
-          const uniqueGuestStars = Array.from(compiledGuestStarsMap.values())
-          result.cast = [...(result.metadata.cast || []), ...uniqueGuestStars]
-
-          // Ensure all cast members are unique based on ID
-          const uniqueCastMap = new Map()
-          result.cast.forEach((castMember) => {
-            if (!uniqueCastMap.has(castMember.id)) {
-              uniqueCastMap.set(castMember.id, castMember)
-            }
-          })
-          result.cast = Array.from(uniqueCastMap.values())
+          result.cast = result.metadata.cast
         }
 
         if (Boolean(process.env.DEBUG) == true) {
