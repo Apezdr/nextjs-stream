@@ -1,7 +1,9 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
 import { toast } from 'react-toastify'
+import { formatDownload, formatMemory } from '@src/lib/captions/captionModels'
 import { updateAutoCaptions } from '@src/utils/actions/admin_settings'
 
 const AVAILABLE_LANGS = [
@@ -25,10 +27,44 @@ const AVAILABLE_LANGS = [
   { code: 'no', name: 'Norwegian' },
 ]
 
-export default function AutoCaptionsSettings({ enabled = false, languages = [] }) {
+// How often the page looks again while a server is downloading its model
+const PREPARING_REFRESH_MS = 10_000
+
+/**
+ * Whether captions are made, with which model and in which languages.
+ *
+ * @param {Object} props
+ * @param {string} props.model - The model in use
+ * @param {import('@src/lib/captions/captionModels').CaptionModelChoice[]} props.choices -
+ *   Empty when no media processor answered: the model in use is then kept
+ * @param {Object[]} props.servers - What each server said of its caption engine
+ */
+export default function AutoCaptionsSettings({
+  enabled = false,
+  languages = [],
+  model,
+  choices = [],
+  servers = [],
+}) {
   const [isEnabled, setIsEnabled] = useState(Boolean(enabled))
   const [selectedLangs, setSelectedLangs] = useState(() => new Set(languages || []))
+  const [selectedModel, setSelectedModel] = useState(model)
   const [pending, startTransition] = useTransition()
+  const router = useRouter()
+
+  // An unknown model (no processor answered) is given the benefit of the doubt
+  const englishOnly = choices.find(({ name }) => name === selectedModel)?.multilingual === false
+  const canUseLang = (code) => !englishOnly || code === 'en'
+  // A language the model can't do stays ticked in the state, so it comes back
+  // with a model that can; it is neither shown as ticked nor saved.
+  const usedLangs = [...selectedLangs].filter(canUseLang)
+
+  const preparing = servers.some(({ status }) => status === 'preparing')
+  useEffect(() => {
+    if (!preparing) return
+    const timer = setInterval(() => router.refresh(), PREPARING_REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [preparing, router])
 
   function toggleLang(code) {
     setSelectedLangs((prev) => {
@@ -41,17 +77,22 @@ export default function AutoCaptionsSettings({ enabled = false, languages = [] }
 
   function onSubmit(event) {
     event.preventDefault()
-    if (isEnabled && selectedLangs.size === 0) {
+    if (isEnabled && usedLangs.length === 0) {
       toast.error('Select at least one language to enable auto-captions')
       return
     }
     const formData = new FormData()
     formData.set('enabled', String(isEnabled))
-    for (const code of selectedLangs) formData.append('languages', code)
+    formData.set('model', selectedModel)
+    for (const code of usedLangs) formData.append('languages', code)
 
     startTransition(async () => {
       try {
-        await updateAutoCaptions(formData)
+        const { error } = await updateAutoCaptions(formData)
+        if (error) {
+          toast.error(error)
+          return
+        }
         toast.success(
           <div className="flex flex-col">
             <span className="font-bold">Auto-captions saved</span>
@@ -89,32 +130,41 @@ export default function AutoCaptionsSettings({ enabled = false, languages = [] }
         </dd>
       </div>
 
+      <ModelPicker choices={choices} model={model} selected={selectedModel} onSelect={setSelectedModel} />
+
+      <ServerLines servers={servers} />
+
       <div>
         <dt className="mb-2 font-medium text-gray-900">Languages</dt>
         <dd className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {AVAILABLE_LANGS.map(({ code, name }) => {
-            const checked = selectedLangs.has(code)
+            const usable = canUseLang(code)
             return (
               <label
                 key={code}
-                className="flex cursor-pointer items-center gap-2 text-sm text-gray-700"
+                className={`flex items-center gap-2 text-sm ${
+                  usable ? 'cursor-pointer text-gray-700' : 'cursor-not-allowed text-gray-400'
+                }`}
               >
                 <input
                   type="checkbox"
-                  checked={checked}
+                  checked={usable && selectedLangs.has(code)}
+                  disabled={!usable}
                   onChange={() => toggleLang(code)}
                   className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
                 />
                 <span>
-                  {name} <span className="text-gray-500">({code})</span>
+                  {name} <span className={usable ? 'text-gray-500' : undefined}>({code})</span>
                 </span>
               </label>
             )
           })}
         </dd>
-        <p className="mt-2 text-xs text-gray-500">
-          Non-English languages require a multilingual whisper.cpp model on the processor.
-        </p>
+        {englishOnly && (
+          <p className="mt-2 text-xs text-gray-500">
+            The chosen model only knows English. Choose one that knows other languages to use them.
+          </p>
+        )}
       </div>
 
       <div className="flex justify-end">
@@ -127,5 +177,114 @@ export default function AutoCaptionsSettings({ enabled = false, languages = [] }
         </button>
       </div>
     </form>
+  )
+}
+
+function ModelPicker({ choices, model, selected, onSelect }) {
+  if (choices.length === 0) {
+    return (
+      <div>
+        <dt className="font-medium text-gray-900">Model</dt>
+        <dd className="mt-1 text-sm text-gray-700">
+          {model}
+          <p className="mt-1 text-xs text-amber-700">
+            No media processor said which models it can run, so the model can&apos;t be changed now.
+          </p>
+        </dd>
+      </div>
+    )
+  }
+
+  return (
+    <fieldset>
+      <legend className="font-medium text-gray-900">Model</legend>
+      <p className="mt-1 text-xs text-gray-500">
+        New captions are made with this model. Captions already made stay as they are.
+      </p>
+      <div className="mt-3 space-y-2">
+        {choices.map((choice) => (
+          <ModelChoice
+            key={choice.name}
+            choice={choice}
+            checked={choice.name === selected}
+            // The model in use stays selectable, whatever the servers say of it now
+            disabled={choice.unusable && choice.name !== model}
+            onSelect={onSelect}
+          />
+        ))}
+      </div>
+    </fieldset>
+  )
+}
+
+function ModelChoice({ choice, checked, disabled, onSelect }) {
+  const facts = [
+    choice.multilingual ? 'Many languages' : 'English only',
+    choice.downloadBytes && `${formatDownload(choice.downloadBytes)} download`,
+    choice.memoryBytes && `about ${formatMemory(choice.memoryBytes)} of memory`,
+  ].filter(Boolean)
+  const factsId = `caption-model-${choice.name}-facts`
+
+  return (
+    <label
+      className={`flex items-start gap-3 rounded-md border p-3 ${
+        checked ? 'border-indigo-600 bg-indigo-50' : 'border-gray-200'
+      } ${disabled ? 'cursor-not-allowed bg-gray-50' : 'cursor-pointer'}`}
+    >
+      <input
+        type="radio"
+        name="caption-model"
+        value={choice.name}
+        checked={checked}
+        disabled={disabled}
+        onChange={() => onSelect(choice.name)}
+        aria-label={choice.label}
+        aria-describedby={factsId}
+        className="mt-1 h-4 w-4 border-gray-300 text-indigo-600 focus:ring-indigo-500"
+      />
+      <span id={factsId} className="min-w-0 text-xs leading-5 text-gray-500">
+        <span className={`block text-sm font-medium ${disabled ? 'text-gray-500' : 'text-gray-900'}`}>
+          {choice.label}
+          {choice.label !== choice.name && (
+            <span className="ml-2 font-normal text-gray-500">{choice.name}</span>
+          )}
+        </span>
+        {choice.note && <span className="block text-gray-700">{choice.note}</span>}
+        <span className="block">{facts.join(' · ')}</span>
+        {choice.remarks.map(({ server, text }) => (
+          <span key={server ?? 'all'} className="block text-amber-700">
+            {server ? `${server}: ${text}` : text}
+          </span>
+        ))}
+      </span>
+    </label>
+  )
+}
+
+const STATUS_WORDS = {
+  disabled: 'captions are off',
+  unavailable: "can't make captions",
+  preparing: 'getting ready',
+  degraded: 'the last caption failed',
+  ready: 'ready',
+}
+const GPU_WORDS = { none: 'no GPU', vulkan: 'GPU (Vulkan)', cuda: 'GPU (CUDA)' }
+
+/** One line per server: whether its caption engine is ready, on what, and what is in the way. */
+function ServerLines({ servers }) {
+  if (servers.length === 0) return null
+  return (
+    <ul className="space-y-1 text-xs text-gray-500" aria-label="Caption engine on each server">
+      {servers.map(({ id, label, error, status, statusReason, gpuBackend }) => {
+        const wrong = error || status === 'unavailable' || status === 'degraded'
+        const state = error ?? [STATUS_WORDS[status] ?? status, GPU_WORDS[gpuBackend] ?? gpuBackend].filter(Boolean).join(', ')
+        return (
+          <li key={id} className={wrong ? 'text-amber-700' : undefined}>
+            <span className="font-medium">{label}</span>: {state}
+            {statusReason && `. ${statusReason}`}
+          </li>
+        )
+      })}
+    </ul>
   )
 }

@@ -1,6 +1,6 @@
 'use server'
 
-import { revalidatePath } from 'next/cache'
+import { refresh, revalidatePath } from 'next/cache'
 //import { updateSettingsInDB } from '@src/utils/sync_db'
 import {
   AutoSyncManager,
@@ -11,6 +11,8 @@ import {
 import { invalidateCachedJitServeSettings } from '@src/utils/jit/serveSettings'
 import { invalidateTranscoderHealthCache } from '@src/utils/jit/health'
 import { adminGate } from '@src/lib/roles/gates'
+import { captionModelChoices } from '@src/lib/captions/captionModels'
+import { getCaptionServers } from '@src/lib/captions/captionServers'
 
 const autoSyncManager = new AutoSyncManager()
 const syncAgressivenessManager = new SyncAggressivenessManager()
@@ -87,6 +89,10 @@ export async function updateJitServeSettings(formData) {
   revalidatePath('/list/tv/[title]/[season]/[episode]/play', 'page')
 }
 
+/**
+ * Save the caption settings. Returns { error } for a choice that cannot be
+ * saved (production hides the message of a thrown error) and {} once saved.
+ */
 export async function updateAutoCaptions(formData) {
   'use server'
   await adminGate.action()
@@ -98,8 +104,24 @@ export async function updateAutoCaptions(formData) {
     .filter((l) => ALLOWED_LANG_CODES.has(l))
 
   if (enabled && languages.length === 0) {
-    throw new Error('Select at least one language to enable auto-captions')
+    return { error: 'Select at least one language to enable auto-captions' }
   }
 
-  await autoCaptionsManager.setAutoCaptions({ enabled, languages })
+  // A model has to be one a media processor offers. The one already in use is
+  // left alone, so the other settings can be saved while no processor answers.
+  const model = String(formData.get('model') ?? '')
+  const [current, servers] = await Promise.all([autoCaptionsManager.getAutoCaptions(), getCaptionServers()])
+  const choice = captionModelChoices(servers).find(({ name }) => name === model)
+  if (model !== current.model) {
+    if (!choice) return { error: 'No media processor that answered offers this caption model' }
+    if (choice.unusable) return { error: `${choice.label} can't run on any media processor that answered` }
+  }
+  if (choice && !choice.multilingual && languages.some((language) => language !== 'en')) {
+    return { error: `${choice.label} only knows English. Choose another model for other languages` }
+  }
+
+  await autoCaptionsManager.setAutoCaptions({ enabled, languages, model })
+  // The page also shows how far each server is with the model.
+  refresh()
+  return {}
 }
