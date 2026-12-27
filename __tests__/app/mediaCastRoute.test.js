@@ -133,6 +133,12 @@ describe('what it sends', () => {
     })
   })
 
+  it('a show’s list is the one stored on the show: an episode’s guests are not added to it', async () => {
+    const last = await page(`${SHOW_QUERY}&group=cast&offset=135`)
+    expect(last.total).toBe(183)
+    expect(ids(last.people)).toEqual(ids(people(48, 136)))
+  })
+
   it('48 people when no limit is asked for', async () => {
     const body = await page(`${SHOW_QUERY}&group=cast`)
     expect(ids(body.people)).toEqual(ids(people(48)))
