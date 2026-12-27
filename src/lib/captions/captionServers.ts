@@ -27,6 +27,7 @@ async function askServer(server: ServerConfig): Promise<CaptionServer> {
     status: null,
     statusReason: null,
     gpuBackend: null,
+    model: null,
     models: [],
   }
   const endpoint = server.internalEndpoint || server.syncEndpoint
@@ -50,6 +51,7 @@ async function askServer(server: ServerConfig): Promise<CaptionServer> {
       status: health.status,
       statusReason: health.statusReason,
       gpuBackend: health.engine?.gpuBackend ?? null,
+      model: health.engine?.model ?? null,
       models: health.models,
     }
   } catch (error) {

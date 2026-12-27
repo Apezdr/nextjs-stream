@@ -12,13 +12,15 @@ export default async function AutoCaptionsSection({ config }) {
       languages={config?.languages}
       model={config?.model}
       choices={captionModelChoices(servers)}
-      servers={servers.map(({ id, label, error, status, statusReason, gpuBackend }) => ({
+      servers={servers.map(({ id, label, error, status, statusReason, gpuBackend, model, models }) => ({
         id,
         label,
         error,
         status,
         statusReason,
         gpuBackend,
+        // The model it makes captions with, not the one picked in the form
+        model: models.find(({ name }) => name === model) ?? null,
       }))}
     />
   )

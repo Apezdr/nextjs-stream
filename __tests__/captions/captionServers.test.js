@@ -17,7 +17,7 @@ afterEach(() => {
   jest.restoreAllMocks()
 })
 
-const health = { status: 'ready', statusReason: null, engine: { gpuBackend: 'vulkan' }, models: [{ name: 'base.en' }] }
+const health = { status: 'ready', statusReason: null, engine: { gpuBackend: 'vulkan', model: 'base.en' }, models: [{ name: 'base.en' }] }
 
 describe('getCaptionServers', () => {
   it('asks each processor with its own key, over the internal endpoint when there is one', async () => {
@@ -35,7 +35,7 @@ describe('getCaptionServers', () => {
     ])
     expect(servers).toEqual([
       expect.objectContaining({ id: 'default', label: 'Default', error: null, status: 'ready', gpuBackend: 'vulkan' }),
-      expect.objectContaining({ id: 'server2', label: 'Attic', error: null, models: health.models }),
+      expect.objectContaining({ id: 'server2', label: 'Attic', error: null, model: 'base.en', models: health.models }),
     ])
   })
 

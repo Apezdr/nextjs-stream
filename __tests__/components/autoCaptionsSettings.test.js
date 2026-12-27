@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 
 const mockSave = jest.fn()
 jest.mock('@src/utils/actions/admin_settings', () => ({ updateAutoCaptions: (data) => mockSave(data) }))
@@ -24,7 +24,7 @@ const choice = (name, label, overrides = {}) => ({
   ...overrides,
 })
 const CHOICES = [choice('base.en', 'Base'), choice('small.en', 'Small'), choice('big', 'Big', { multilingual: true })]
-const ready = { id: 'default', label: 'Default', error: null, status: 'ready', statusReason: null, gpuBackend: 'vulkan' }
+const ready = { id: 'default', label: 'Default', error: null, status: 'ready', statusReason: null, gpuBackend: 'vulkan', model: { label: 'Base', downloadBytes: 148_000_000, downloading: false } }
 
 const show = (props = {}) =>
   render(
@@ -109,12 +109,45 @@ it('keeps the model in use, and every language, while no processor answers', asy
   expect(data.getAll('languages')).toEqual(['en', 'es'])
 })
 
+it.each([
+  ['ready', {}, 'Default: ready to make captions with Base, GPU (Vulkan)'],
+  [
+    'downloading',
+    { status: 'preparing', model: { label: 'Small', downloadBytes: 488_000_000, downloading: true } },
+    'Default: downloading Small (488 MB) now. A caption asked for before it is here waits for it. This line updates by itself.',
+  ],
+  [
+    'about to download',
+    { status: 'preparing', model: { label: 'Small', downloadBytes: 488_000_000, downloading: false } },
+    /^Default: will start downloading Small \(488 MB\) within a minute\./,
+  ],
+  [
+    'preparing a model it does not list',
+    { status: 'preparing', model: null },
+    /^Default: will start downloading the chosen model within a minute\./,
+  ],
+  [
+    'unable to run it',
+    { status: 'unavailable', statusReason: 'Needs about 832 MB of memory; this server allows 448 MB', gpuBackend: 'none' },
+    "Default: can't make captions, no GPU. Needs about 832 MB of memory; this server allows 448 MB",
+  ],
+  ['off', { status: 'disabled', gpuBackend: 'none' }, 'Default: captions are off, no GPU'],
+])('says what a server is doing when it is %s', (_what, server, words) => {
+  show({ servers: [{ ...ready, ...server }] })
+  expect(within(screen.getByRole('list', { name: /Caption engine/ })).getByRole('listitem')).toHaveTextContent(words)
+})
+
+it('names the model the server uses, not the one picked but not saved', () => {
+  show()
+  fireEvent.click(screen.getByRole('radio', { name: 'Small' }))
+  expect(screen.getByRole('listitem')).toHaveTextContent('ready to make captions with Base')
+})
+
 it('looks again while a server downloads its model, and stops once it is ready', () => {
   jest.useFakeTimers()
   try {
-    const preparing = { ...ready, status: 'preparing', statusReason: 'The model is being downloaded' }
+    const preparing = { ...ready, status: 'preparing' }
     const { rerender } = show({ servers: [preparing] })
-    expect(screen.getByText(/getting ready.*being downloaded/)).toBeInTheDocument()
     jest.advanceTimersByTime(20_000)
     expect(mockRefresh).toHaveBeenCalledTimes(2)
 
