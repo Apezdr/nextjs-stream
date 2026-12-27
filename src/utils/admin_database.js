@@ -60,11 +60,12 @@ export class AutoCaptionsManager {
     return { ...AUTO_CAPTIONS_DEFAULTS, ...(doc?.value || {}) }
   }
 
-  async setAutoCaptions({ enabled, languages }) {
+  async setAutoCaptions({ enabled, languages, model }) {
     const client = await clientPromise
     const update = {}
     if (typeof enabled === 'boolean') update['value.enabled'] = enabled
     if (Array.isArray(languages)) update['value.languages'] = languages
+    if (model) update['value.model'] = model
     if (Object.keys(update).length === 0) return
     await client
       .db('app_config')

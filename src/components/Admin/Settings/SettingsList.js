@@ -1,9 +1,10 @@
+import { Suspense } from 'react'
 import { obfuscateString } from '@src/utils'
 import { updateAutomaticSync, updateSyncAggressiveness } from '@src/utils/actions/admin_settings'
 import WebhookSettings from '@components/Admin/Settings/WebhookSettings'
 import AutomatedTasksSettings from '@components/Admin/Settings/AutomatedTasksSettings'
 import AutoSyncToggle from '@components/Admin/Settings/AutoSyncToggle'
-import AutoCaptionsSettings from '@components/Admin/Settings/AutoCaptionsSettings'
+import AutoCaptionsSection, { AutoCaptionsSkeleton } from '@components/Admin/Settings/AutoCaptionsSection'
 import JitServeSettings from '@components/Admin/Settings/JitServeSettings'
 import LastSyncTime from '@components/Admin/Settings/LastSyncTime'
 import { EyeIcon, EyeSlashIcon } from '@heroicons/react/20/solid'
@@ -76,10 +77,9 @@ export default function SettingsList({ settings }) {
             settings={syncSettings}
             lastSyncTime={lastSyncTime}
           >
-            <AutoCaptionsSettings
-              enabled={autoCaptionsConfig?.enabled}
-              languages={autoCaptionsConfig?.languages}
-            />
+            <Suspense fallback={<AutoCaptionsSkeleton />}>
+              <AutoCaptionsSection config={autoCaptionsConfig} />
+            </Suspense>
             <JitServeSettings
               mode={jitServeConfig?.mode ?? null}
               maxQueued={jitServeConfig?.maxQueued ?? null}
