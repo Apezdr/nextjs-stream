@@ -8,6 +8,7 @@ jest.mock('@src/utils/admin_database', () => {
     AutoSyncManager: jest.fn().mockImplementation(() => ({})),
     SyncAggressivenessManager: jest.fn().mockImplementation(() => ({})),
     AutoCaptionsManager: jest.fn().mockImplementation(() => ({})),
+    CaptionCheckManager: jest.fn(() => ({})),
     JitServeSettingsManager: jest.fn().mockImplementation(() => ({ setJitServeSettings })),
     __mockSetJitServeSettings: setJitServeSettings,
   }

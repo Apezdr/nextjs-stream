@@ -5,6 +5,7 @@ import WebhookSettings from '@components/Admin/Settings/WebhookSettings'
 import AutomatedTasksSettings from '@components/Admin/Settings/AutomatedTasksSettings'
 import AutoSyncToggle from '@components/Admin/Settings/AutoSyncToggle'
 import AutoCaptionsSection, { AutoCaptionsSkeleton } from '@components/Admin/Settings/AutoCaptionsSection'
+import CaptionCheckSection, { CaptionCheckSkeleton } from '@components/Admin/Settings/CaptionCheckSection'
 import JitServeSettings from '@components/Admin/Settings/JitServeSettings'
 import LastSyncTime from '@components/Admin/Settings/LastSyncTime'
 import { EyeIcon, EyeSlashIcon } from '@heroicons/react/20/solid'
@@ -27,6 +28,7 @@ export default function SettingsList({ settings }) {
     syncAggressiveness,
     automaticSyncEnabled,
     autoCaptionsConfig,
+    captionCheckConfig,
     jitServeConfig,
     webhookVisibility,
     automated,
@@ -79,6 +81,9 @@ export default function SettingsList({ settings }) {
           >
             <Suspense fallback={<AutoCaptionsSkeleton />}>
               <AutoCaptionsSection config={autoCaptionsConfig} />
+            </Suspense>
+            <Suspense fallback={<CaptionCheckSkeleton />}>
+              <CaptionCheckSection enabled={captionCheckConfig?.enabled === true} />
             </Suspense>
             <JitServeSettings
               mode={jitServeConfig?.mode ?? null}
