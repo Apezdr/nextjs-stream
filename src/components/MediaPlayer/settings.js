@@ -152,7 +152,8 @@ function Category({ label, value, icon: Icon, children }) {
   )
 }
 
-function OptionRow({ value, title, pills, detail, detailTone }) {
+/** `wrap` shows a long title on up to three lines instead of cutting it at one. */
+function OptionRow({ value, title, pills, detail, detailTone, wrap = false }) {
   return (
     <Menu.RadioItem
       value={value}
@@ -163,7 +164,7 @@ function OptionRow({ value, title, pills, detail, detailTone }) {
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-1.5 text-[15px] font-semibold leading-snug">
-          <span className="truncate">{title}</span>
+          <span className={wrap ? 'line-clamp-3 break-words' : 'truncate'}>{title}</span>
           {pills}
         </span>
         {detail ? (
@@ -246,6 +247,9 @@ function AudioPage() {
               key={option.value}
               value={option.value}
               title={label}
+              // A commentary is named by who is speaking, and two of them can
+              // start with the same words.
+              wrap
               pills={track && defaults.has(audioTrackKey(track)) ? <Pill>Default</Pill> : null}
               detail={languageName(track?.language, label)}
             />
