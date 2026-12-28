@@ -10,6 +10,7 @@ import { playableSeasons } from '@src/utils/media/tvFacts'
 import { addWatchHistoryToItems, addWatchHistoryToTitle } from '@src/utils/watchHistoryUtils'
 import { findOwnLiveSessions, watchingNowFor } from '@src/utils/playbackPresence/personal'
 import { sessionsOnTitle } from '@src/utils/playbackPresence/rules'
+import { episodeClipBaseURL } from '@src/utils/jit/clipSource'
 import { applyJitPreference } from '@src/utils/jit/preference'
 import { limitResponseCast } from '@src/utils/media/responseCast'
 
@@ -29,6 +30,14 @@ const NO_STORE_HEADERS = {
   'Content-Type': 'application/json',
   'Cache-Control': 'no-store, private',
 }
+
+/**
+ * How long a season's list waits to hear that a transcoder is up, for the
+ * episodes' clip addresses alone. The delivery choice before it has usually
+ * asked already; where it had no reason to, a transcoder that hangs costs the
+ * episodes their preview and not the list its time.
+ */
+const CLIP_TRANSCODER_WAIT_MS = 500
 
 const jsonResponse = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: NO_STORE_HEADERS })
@@ -214,6 +223,15 @@ export async function GET(req) {
                   // order as the detail path above (health result is cached —
                   // one probe per origin).
                   await Promise.all(seasonWithEpisodes.episodes.map((ep) => applyJitPreference(ep)))
+
+                  // The address the app cuts an episode's preview from. Asked
+                  // apart from the choice above, which can keep an episode on
+                  // its file for reasons that say nothing about a clip.
+                  await Promise.all(
+                    seasonWithEpisodes.episodes.map(async (ep) => {
+                      ep.clipBaseURL = await episodeClipBaseURL(ep, { healthWithinMs: CLIP_TRANSCODER_WAIT_MS })
+                    })
+                  )
 
                   // Add watch history to episodes if requested. A list: when
                   // the history cannot be read its rows read as not watched

@@ -1,17 +1,21 @@
 /**
  * Who makes a movie's preview clip: its JIT transcoder, or the media processor.
+ * And the address a client cuts its own clips of an episode from, which only a
+ * transcoder can serve (episodeClipBaseURL).
  *
  * The media processor makes one file per clip, slowly (an encode can take 30 s
  * on the CPU), and every host has it. A transcoder serves the same moment as a
  * short window of its ordinary stream and has the first segment ready in a few
  * seconds, but it is optional per server, so it is asked only when it can be:
  *
- * - the movie has a jitUrl;
- * - the delivery mode is not `off`, nor is the movie pinned to `off`;
+ * - the title has a jitUrl;
+ * - the delivery mode is not `off`, nor is the title pinned to `off` (an
+ *   episode also by its season or its show);
  * - its transcoder is healthy and advertises every feature a clip needs. Older
  *   ones ignore the parameters they don't know and would answer with the
  *   whole title, which no status code gives away;
- * - it did not fail to make this clip when last asked (leaveClipsToProcessor).
+ * - for a movie, it did not fail to make this clip when last asked
+ *   (leaveClipsToProcessor).
  *
  * Two tests playback makes (preference.js) don't apply to a clip:
  *
@@ -73,31 +77,34 @@ export function leaveClipsToProcessor(urls) {
  * HDR clip makes a TV switch modes, and the screen goes black for a moment.
  *
  * @param {string} jitUrl - The title's master playlist; a query it has is kept.
+ * @param {{ start: number, end: number }|null} range - Null leaves the window
+ *   to the client, which adds `start` and `end` itself.
  */
-function transcoderClipUrl(jitUrl, { start, end }) {
+function transcoderClipUrl(jitUrl, range) {
   const url = new URL(jitUrl)
   url.searchParams.set('range', 'sdr')
   url.searchParams.set('min_height', String(CLIP_MIN_HEIGHT))
-  url.searchParams.set('start', String(start))
-  url.searchParams.set('end', String(end))
+  for (const edge of ['start', 'end']) {
+    if (range) url.searchParams.set(edge, String(range[edge]))
+    else url.searchParams.delete(edge)
+  }
   url.searchParams.set('priority', 'low')
   return url
 }
 
-async function transcoderClip(movie, healthWithinMs) {
-  if (!movie?.videoURL || typeof movie.jitUrl !== 'string' || !movie.jitUrl) return null
-  const range = clipWindow(movie.duration)
-  if (!range) return null
+/** The title's clip URL when its transcoder can make one, else null. */
+async function transcoderClip(media, range, healthWithinMs) {
+  if (!media?.videoURL || typeof media.jitUrl !== 'string' || !media.jitUrl) return null
 
   let url
   try {
-    url = transcoderClipUrl(movie.jitUrl, range)
+    url = transcoderClipUrl(media.jitUrl, range)
   } catch {
     return null // a malformed jitUrl is never served
   }
 
   if ((await getEffectiveJitServeMode()) === 'off') return null
-  if ((await resolveJitOverride(movie)) === 'off') return null
+  if ((await resolveJitOverride(media)) === 'off') return null
 
   const healthy = healthWithinMs ? isTranscoderHealthyWithin(url.origin, healthWithinMs) : isTranscoderHealthy(url.origin)
   if (!(await healthy)) return null
@@ -123,11 +130,31 @@ async function transcoderClip(movie, healthWithinMs) {
  *   ask for (generateClipVideoURL).
  */
 export async function chooseMovieClip(movie, { healthWithinMs } = {}) {
-  const fromTranscoder = await transcoderClip(movie, healthWithinMs)
+  const range = clipWindow(movie?.duration)
+  const fromTranscoder = range && (await transcoderClip(movie, range, healthWithinMs))
   const left = fromTranscoder !== null && !!globalThis[LEFT]?.has(fromTranscoder)
   if (fromTranscoder && !left) return { url: fromTranscoder, source: 'transcoder' }
 
   const fromProcessor = generateClipVideoURL(movie, 'movie', movie?.originalTitle || movie?.title, true)
   if (!fromProcessor) return null
   return { url: fromProcessor, source: 'processor', ...(left && { insteadOf: fromTranscoder }) }
+}
+
+/**
+ * The address a client cuts its own clips of an episode from: it adds `start`
+ * and `end`, in seconds on the episode's timeline, and changes nothing else.
+ *
+ * Only a transcoder has one. The media processor makes a file for each window,
+ * which takes longer than anybody waits for a preview and would leave a file
+ * behind for each place a viewer stopped at. Without an address the client
+ * keeps its still picture.
+ *
+ * @param {object} episode - A flat episode, jitUrl, jitServeOverride, seasonId
+ *   and showId included, before or after applyJitPreference.
+ * @param {object} [options]
+ * @param {number} [options.healthWithinMs] - As for chooseMovieClip.
+ * @returns {Promise<string|null>}
+ */
+export async function episodeClipBaseURL(episode, { healthWithinMs } = {}) {
+  return transcoderClip(episode, null, healthWithinMs)
 }

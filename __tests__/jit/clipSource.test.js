@@ -4,6 +4,8 @@
  * chooseMovieClip: whether a movie's preview clip comes from its JIT
  * transcoder or from the media processor. A transcoder is optional per server,
  * so every condition that isn't met leaves the clip where it always was.
+ * episodeClipBaseURL: the address the TV app cuts an episode's previews from,
+ * by the same conditions.
  */
 const mockSettings = { mode: 'prefer' }
 jest.mock('@src/utils/jit/serveSettings', () => ({ getCachedJitServeSettings: async () => mockSettings }))
@@ -14,7 +16,7 @@ jest.mock('@src/lib/logger', () => ({
   createLogger: () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }),
 }))
 
-import { chooseMovieClip, leaveClipsToProcessor } from '@src/utils/jit/clipSource'
+import { chooseMovieClip, episodeClipBaseURL, leaveClipsToProcessor } from '@src/utils/jit/clipSource'
 import { _resetHealthCacheForTests, invalidateTranscoderHealthCache } from '@src/utils/jit/health'
 
 const ORIGIN = 'https://transcoder.example.com'
@@ -254,5 +256,76 @@ describe('a clip the transcoder did not make when asked', () => {
     })
     expect(otherCopy.chooseMovieClip).not.toBe(chooseMovieClip)
     expect((await otherCopy.chooseMovieClip(movie())).source).toBe('processor')
+  })
+})
+
+describe('the address a client cuts an episode clip from', () => {
+  const BASE = `${JIT}?range=sdr&min_height=1080&priority=low`
+  const episode = (overrides = {}) => ({
+    title: 'An Episode',
+    videoURL: 'https://files.example.com/s01e01.mkv',
+    duration: 45 * 60 * 1000,
+    jitUrl: JIT,
+    jitEligible: true,
+    ...overrides,
+  })
+
+  it('is the transcoder link with everything set but the window', async () => {
+    expect(await episodeClipBaseURL(episode())).toBe(BASE)
+  })
+
+  it('makes the link the banner would, once the window is added', async () => {
+    const url = new URL(await episodeClipBaseURL(episode()))
+    url.searchParams.set('start', '3200')
+    url.searchParams.set('end', '3250')
+    const fromBanner = new URL(FROM_TRANSCODER.url)
+    url.searchParams.sort()
+    fromBanner.searchParams.sort()
+    expect(url.href).toBe(fromBanner.href)
+  })
+
+  it('carries no window of its own, even when the jitUrl has one', async () => {
+    const url = new URL(await episodeClipBaseURL(episode({ jitUrl: `${JIT}?v=7&start=1&end=2` })))
+    expect(Object.fromEntries(url.searchParams)).toEqual({ v: '7', range: 'sdr', min_height: '1080', priority: 'low' })
+  })
+
+  it.each([
+    ['plays from its file in rescue mode', 'rescue', { videoURL: 'https://files.example.com/s01e01.mp4' }],
+    ['loses something through the transcoder', 'prefer', { jitEligible: false }],
+    ['has no known length', 'prefer', { duration: undefined }],
+  ])('is there for an episode that %s', async (_, mode, overrides) => {
+    mockSettings.mode = mode
+    expect(await episodeClipBaseURL(episode(overrides))).toBe(BASE)
+  })
+
+  it.each([
+    ['no transcoder link', { jitUrl: null }],
+    ['a link that is not a URL', { jitUrl: '/stream/a2V5/master.m3u8' }],
+    ['delivery turned off for it', { jitServeOverride: 'off' }],
+  ])('is not there for an episode with %s', async (_, overrides) => {
+    expect(await episodeClipBaseURL(episode(overrides))).toBeNull()
+  })
+
+  it('is not there when delivery is off for the whole app', async () => {
+    mockSettings.mode = 'off'
+    expect(await episodeClipBaseURL(episode({ jitServeOverride: 'on' }))).toBeNull()
+  })
+
+  it('is not there when the transcoder is down', async () => {
+    global.fetch = answering({}, 503)
+    expect(await episodeClipBaseURL(episode())).toBeNull()
+  })
+
+  it.each(['master-clip-window-v1', 'low-priority-v1', 'master-video-range-filter-v1', 'master-min-height-v1'])(
+    'is not there when the transcoder does not advertise %s',
+    async (missing) => {
+      global.fetch = answering({ features: FEATURES.filter((feature) => feature !== missing) })
+      expect(await episodeClipBaseURL(episode())).toBeNull()
+    }
+  )
+
+  it('is not waited for longer than the caller allows', async () => {
+    global.fetch = jest.fn(() => new Promise(() => {}))
+    expect(await episodeClipBaseURL(episode(), { healthWithinMs: 20 })).toBeNull()
   })
 })
