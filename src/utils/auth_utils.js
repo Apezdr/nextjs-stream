@@ -819,6 +819,9 @@ export function sanitizeTVData(media, options = {}) {
           mediaId: episode.mediaId || null,
           playbackSource: episode.playbackSource || null,
           rawVideoURL: episode.rawVideoURL || null,
+          // Where the app cuts a preview of the episode from, adding `start`
+          // and `end`. Absent when no transcoder can make one.
+          ...(episode.clipBaseURL && { clipBaseURL: episode.clipBaseURL }),
           watchHistory: episode.watchHistory || null,
           ...(Array.isArray(episode.watchingNow) && { watchingNow: episode.watchingNow }),
         }))
