@@ -177,7 +177,7 @@ To implement the NextJS-Stream app, follow these steps:
 
    The app has the clips made before anyone sees them (`src/lib/clipWarmUp`): every four hours, a minute after a sync changed movies, and again after 15 minutes when the transcoder was too busy. Asking for a clip is also what keeps the transcoder and the media processor from deleting it. A clip the transcoder fails to make is made by the media processor in the same run, and the TV app is sent there until a later run has seen the transcoder make it. It does nothing unless something was played in the TV app, on a TV, in the last 14 days: the phone app and the website show the same banner without these clips.
 
-   The TV app's season list carries the same thing for episodes, for the app to choose the moment: `clipBaseURL` on each entry of `episodes` is the episode's transcoder link with everything set but `start` and `end`. It follows the rules above, with delivery also read from the episode's season and show, and is left out when no transcoder can make the clip. The media processor makes none of these, and nothing makes them ahead of time.
+   The TV app's season list carries the same thing for episodes, for the app to choose the moment: `clipBaseURL` on each entry of `episodes` is the address of the transcoder's clip file (`clip.mp4`) with everything set but `start` and `end`, and is answered with one MP4 that plays while it is being made. It follows the rules above, with delivery also read from the episode's season and show, needs a transcoder that lists `clip-file-v1` and `low-priority-v1`, and is left out when there is none. The media processor makes none of these, and nothing makes them ahead of time.
 
    ## Set up Admin users
 

@@ -5,15 +5,16 @@
  *
  * The media processor makes one file per clip, slowly (an encode can take 30 s
  * on the CPU), and every host has it. A transcoder serves the same moment as a
- * short window of its ordinary stream and has the first segment ready in a few
- * seconds, but it is optional per server, so it is asked only when it can be:
+ * short window of its ordinary stream, or as one file sent while it is made, and
+ * has the first of it ready in a few seconds, but it is optional per server, so
+ * it is asked only when it can be:
  *
  * - the title has a jitUrl;
  * - the delivery mode is not `off`, nor is the title pinned to `off` (an
  *   episode also by its season or its show);
  * - its transcoder is healthy and advertises every feature a clip needs. Older
- *   ones ignore the parameters they don't know and would answer with the
- *   whole title, which no status code gives away;
+ *   ones ignore the parameters they don't know and would answer a window with
+ *   the whole title, which no status code gives away;
  * - for a movie, it did not fail to make this clip when last asked
  *   (leaveClipsToProcessor).
  *
@@ -33,12 +34,16 @@ import { getTranscoderFeatures, isTranscoderHealthy, isTranscoderHealthyWithin }
 import { resolveJitOverride } from './overrides'
 import { getEffectiveJitServeMode } from './preference'
 
-const CLIP_FEATURES = [
+/** What a transcoder needs for a movie's clip: a window of the title's stream. */
+const WINDOW_FEATURES = [
   'master-clip-window-v1',
   'low-priority-v1',
   'master-video-range-filter-v1',
   'master-min-height-v1',
 ]
+
+/** And for an episode's: the clip as one file. */
+const FILE_FEATURES = ['clip-file-v1', 'low-priority-v1']
 
 /**
  * The smallest picture a clip is offered in; a shorter title comes at its own
@@ -76,32 +81,51 @@ export function leaveClipsToProcessor(urls) {
  * never takes an encoder from someone watching. SDR whatever the source: an
  * HDR clip makes a TV switch modes, and the screen goes black for a moment.
  *
- * @param {string} jitUrl - The title's master playlist; a query it has is kept.
- * @param {{ start: number, end: number }|null} range - Null leaves the window
- *   to the client, which adds `start` and `end` itself.
+ * @param {URL} master - The title's master playlist; a query it has is kept.
+ * @param {{ start: number, end: number }} range
  */
-function transcoderClipUrl(jitUrl, range) {
-  const url = new URL(jitUrl)
+function windowUrl(master, range) {
+  const url = new URL(master)
   url.searchParams.set('range', 'sdr')
   url.searchParams.set('min_height', String(CLIP_MIN_HEIGHT))
-  for (const edge of ['start', 'end']) {
-    if (range) url.searchParams.set(edge, String(range[edge]))
-    else url.searchParams.delete(edge)
-  }
+  url.searchParams.set('start', String(range.start))
+  url.searchParams.set('end', String(range.end))
   url.searchParams.set('priority', 'low')
   return url
 }
 
-/** The title's clip URL when its transcoder can make one, else null. */
-async function transcoderClip(media, range, healthWithinMs) {
+/**
+ * The transcoder's clip file of the title, low-priority too, with `start` and
+ * `end` left to the client. It is always SDR and at most 1080p. Null for a link
+ * that is not a master playlist, which has no clip file beside it.
+ *
+ * @param {URL} master - The title's master playlist.
+ */
+function clipFileUrl(master) {
+  if (!master.pathname.endsWith('/master.m3u8')) return null
+  const url = new URL('clip.mp4', master) // the playlist's own query says nothing about a file
+  url.searchParams.set('priority', 'low')
+  return url
+}
+
+/**
+ * The title's clip URL when its transcoder can make one, else null.
+ *
+ * @param {object} media - A flat movie or episode.
+ * @param {(master: URL) => URL|null} toClip
+ * @param {string[]} needs - The features its transcoder must advertise.
+ * @param {number} [healthWithinMs]
+ */
+async function transcoderClip(media, toClip, needs, healthWithinMs) {
   if (!media?.videoURL || typeof media.jitUrl !== 'string' || !media.jitUrl) return null
 
   let url
   try {
-    url = transcoderClipUrl(media.jitUrl, range)
+    url = toClip(new URL(media.jitUrl))
   } catch {
     return null // a malformed jitUrl is never served
   }
+  if (!url) return null
 
   if ((await getEffectiveJitServeMode()) === 'off') return null
   if ((await resolveJitOverride(media)) === 'off') return null
@@ -110,7 +134,7 @@ async function transcoderClip(media, range, healthWithinMs) {
   if (!(await healthy)) return null
   // From the verdict just returned, so the list is this transcoder's
   const features = getTranscoderFeatures(url.origin)
-  if (!features || !CLIP_FEATURES.every((feature) => features.includes(feature))) return null
+  if (!features || !needs.every((feature) => features.includes(feature))) return null
   return url.href
 }
 
@@ -131,7 +155,7 @@ async function transcoderClip(media, range, healthWithinMs) {
  */
 export async function chooseMovieClip(movie, { healthWithinMs } = {}) {
   const range = clipWindow(movie?.duration)
-  const fromTranscoder = range && (await transcoderClip(movie, range, healthWithinMs))
+  const fromTranscoder = range && (await transcoderClip(movie, (master) => windowUrl(master, range), WINDOW_FEATURES, healthWithinMs))
   const left = fromTranscoder !== null && !!globalThis[LEFT]?.has(fromTranscoder)
   if (fromTranscoder && !left) return { url: fromTranscoder, source: 'transcoder' }
 
@@ -142,7 +166,13 @@ export async function chooseMovieClip(movie, { healthWithinMs } = {}) {
 
 /**
  * The address a client cuts its own clips of an episode from: it adds `start`
- * and `end`, in seconds on the episode's timeline, and changes nothing else.
+ * and `end`, in seconds on the episode's timeline, changes nothing else, and is
+ * answered with one MP4 that can be played while it is being made.
+ *
+ * A file and not a window like the movie's: nobody can know the viewer's moment
+ * beforehand, so nothing is made ahead of time and the wait for the first
+ * picture is what counts. A window takes several requests, each after the last,
+ * and an encode of every size.
  *
  * Only a transcoder has one. The media processor makes a file for each window,
  * which takes longer than anybody waits for a preview and would leave a file
@@ -156,5 +186,5 @@ export async function chooseMovieClip(movie, { healthWithinMs } = {}) {
  * @returns {Promise<string|null>}
  */
 export async function episodeClipBaseURL(episode, { healthWithinMs } = {}) {
-  return transcoderClip(episode, null, healthWithinMs)
+  return transcoderClip(episode, clipFileUrl, FILE_FEATURES, healthWithinMs)
 }

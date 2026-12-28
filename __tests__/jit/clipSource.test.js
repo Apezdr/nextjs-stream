@@ -22,6 +22,7 @@ import { _resetHealthCacheForTests, invalidateTranscoderHealthCache } from '@src
 const ORIGIN = 'https://transcoder.example.com'
 const JIT = `${ORIGIN}/stream/a2V5/master.m3u8`
 const FEATURES = [
+  'clip-file-v1',
   'low-priority-v1',
   'master-clip-window-v1',
   'master-min-height-v1',
@@ -260,7 +261,7 @@ describe('a clip the transcoder did not make when asked', () => {
 })
 
 describe('the address a client cuts an episode clip from', () => {
-  const BASE = `${JIT}?range=sdr&min_height=1080&priority=low`
+  const BASE = `${ORIGIN}/stream/a2V5/clip.mp4?priority=low`
   const episode = (overrides = {}) => ({
     title: 'An Episode',
     videoURL: 'https://files.example.com/s01e01.mkv',
@@ -270,23 +271,18 @@ describe('the address a client cuts an episode clip from', () => {
     ...overrides,
   })
 
-  it('is the transcoder link with everything set but the window', async () => {
+  it("is the transcoder's clip file with everything set but the window", async () => {
     expect(await episodeClipBaseURL(episode())).toBe(BASE)
   })
 
-  it('makes the link the banner would, once the window is added', async () => {
-    const url = new URL(await episodeClipBaseURL(episode()))
-    url.searchParams.set('start', '3200')
-    url.searchParams.set('end', '3250')
-    const fromBanner = new URL(FROM_TRANSCODER.url)
-    url.searchParams.sort()
-    fromBanner.searchParams.sort()
-    expect(url.href).toBe(fromBanner.href)
+  it('carries no window of its own, nor anything else meant for the playlist', async () => {
+    expect(await episodeClipBaseURL(episode({ jitUrl: `${JIT}?range=pq&start=1&end=2` }))).toBe(BASE)
   })
 
-  it('carries no window of its own, even when the jitUrl has one', async () => {
-    const url = new URL(await episodeClipBaseURL(episode({ jitUrl: `${JIT}?v=7&start=1&end=2` })))
-    expect(Object.fromEntries(url.searchParams)).toEqual({ v: '7', range: 'sdr', min_height: '1080', priority: 'low' })
+  it('needs nothing of the transcoder that only a playlist does', async () => {
+    global.fetch = answering({ features: ['clip-file-v1', 'low-priority-v1'] })
+    expect(await episodeClipBaseURL(episode())).toBe(BASE)
+    expect((await chooseMovieClip(movie())).source).toBe('processor')
   })
 
   it.each([
@@ -301,6 +297,7 @@ describe('the address a client cuts an episode clip from', () => {
   it.each([
     ['no transcoder link', { jitUrl: null }],
     ['a link that is not a URL', { jitUrl: '/stream/a2V5/master.m3u8' }],
+    ['a link that is not a master playlist', { jitUrl: `${ORIGIN}/stream/a2V5/file` }],
     ['delivery turned off for it', { jitServeOverride: 'off' }],
   ])('is not there for an episode with %s', async (_, overrides) => {
     expect(await episodeClipBaseURL(episode(overrides))).toBeNull()
@@ -316,13 +313,10 @@ describe('the address a client cuts an episode clip from', () => {
     expect(await episodeClipBaseURL(episode())).toBeNull()
   })
 
-  it.each(['master-clip-window-v1', 'low-priority-v1', 'master-video-range-filter-v1', 'master-min-height-v1'])(
-    'is not there when the transcoder does not advertise %s',
-    async (missing) => {
-      global.fetch = answering({ features: FEATURES.filter((feature) => feature !== missing) })
-      expect(await episodeClipBaseURL(episode())).toBeNull()
-    }
-  )
+  it.each(['clip-file-v1', 'low-priority-v1'])('is not there when the transcoder does not advertise %s', async (missing) => {
+    global.fetch = answering({ features: FEATURES.filter((feature) => feature !== missing) })
+    expect(await episodeClipBaseURL(episode())).toBeNull()
+  })
 
   it('is not waited for longer than the caller allows', async () => {
     global.fetch = jest.fn(() => new Promise(() => {}))

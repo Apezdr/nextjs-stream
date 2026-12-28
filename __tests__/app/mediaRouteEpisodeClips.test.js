@@ -21,8 +21,8 @@ jest.mock('@src/lib/logger', () => ({
 }))
 
 const JIT = (n) => `https://transcoder.example.com/stream/ZXA${n}/master.m3u8`
-const BASE = (n) => `${JIT(n)}?range=sdr&min_height=1080&priority=low`
-const FEATURES = ['low-priority-v1', 'master-clip-window-v1', 'master-min-height-v1', 'master-video-range-filter-v1']
+const BASE = (n) => `https://transcoder.example.com/stream/ZXA${n}/clip.mp4?priority=low`
+const FEATURES = ['clip-file-v1', 'low-priority-v1']
 
 const mockEpisodes = jest.fn()
 jest.mock('@src/utils/flatDatabaseUtils', () => ({
