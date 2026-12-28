@@ -24,6 +24,11 @@ const TTL_MS = 20_000
 /** cacheKey -> { value: 'on'|'off'|null, expiresAt } */
 const ancestorCache = new Map()
 
+/**
+ * @param {string} collection
+ * @param {string|import('mongodb').ObjectId} id - Served episodes carry their
+ *   seasonId and showId as strings, which match no `_id` as they are.
+ */
 async function fetchOverride(collection, id) {
   const key = `${collection}:${String(id)}`
   const cached = ancestorCache.get(key)
@@ -31,12 +36,15 @@ async function fetchOverride(collection, id) {
 
   let value = null
   try {
-    const { default: clientPromise } = await import('@src/lib/mongodb')
+    const [{ default: clientPromise }, { ObjectId }] = await Promise.all([
+      import('@src/lib/mongodb'),
+      import('mongodb'),
+    ])
     const client = await clientPromise
     const doc = await client
       .db('Media')
       .collection(collection)
-      .findOne({ _id: id }, { projection: { jitServeOverride: 1 } })
+      .findOne({ _id: new ObjectId(String(id)) }, { projection: { jitServeOverride: 1 } })
     value = doc?.jitServeOverride === 'on' || doc?.jitServeOverride === 'off'
       ? doc.jitServeOverride
       : null
