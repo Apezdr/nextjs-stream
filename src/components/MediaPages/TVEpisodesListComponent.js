@@ -129,10 +129,11 @@ export default async function TVEpisodesListComponent({ showTitle, originalTitle
       <header className="mt-6 grid grid-cols-[120px_minmax(0,1fr)] gap-x-5 gap-y-6 sm:mt-10 sm:gap-x-8">
         <ViewTransition name={tvSeasonPosterName(season.showTitle, n)}>
           {/* No season-level image list exists, so the viewer shows the show's
-              artwork with this season's own poster pinned first */}
+              artwork (or that of the series TMDB has this season as) with this
+              season's own poster pinned first */}
           <ArtworkButton
             title={`${showDisplay} · ${seasonLabel(n)}`}
-            tmdbId={summary.tmdbId ?? null}
+            tmdbId={season.metadata?.source?.tmdb_id ?? summary.tmdbId ?? null}
             type="tv"
             inUse={{ poster: { path: season.metadata?.poster_path || null, url: season.posterURL || null, label: 'This season' } }}
             className="row-span-2"

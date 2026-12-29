@@ -99,14 +99,9 @@ const mockWatchlist = {
 }
 
 // The library is asked for titles by TMDB id, by library id, or either
-const asked = (document, condition) =>
-  condition.$or
-    ? condition.$or.some((arm) => asked(document, arm))
-    : condition['metadata.id']
-      ? condition['metadata.id'].$in.includes(document.metadata?.id)
-      : condition.mediaId.$in.includes(document.mediaId)
+const { matches: mockInLibrary } = require('../helpers/memoryMongo')
 const libraryCollection = (documents) => ({
-  find: (query) => ({ toArray: async () => documents().filter((document) => asked(document, query.$and[0])) }),
+  find: (query) => ({ toArray: async () => documents().filter((document) => mockInLibrary(document, query.$and[0])) }),
 })
 const mockCollections = {
   Watchlist: mockWatchlist,
@@ -450,5 +445,48 @@ describe('when the title is later given a TMDB id', () => {
     expect(mockItems).toHaveLength(1)
     expect(mockItems[0]).toMatchObject({ tmdbId: SINTEL_TMDB_ID })
     expect(mockItems[0]).not.toHaveProperty('libraryMediaId')
+  })
+})
+
+describe('a show TMDB lists as a series per season', () => {
+  const DREAD = 'mid:00000000000000dd'
+  const dread = () => ({
+    _id: new ObjectId(), mediaId: DREAD, type: 'tvShow', title: 'The Dread', originalTitle: 'The Dread',
+    metadata: { id: 10, first_air_date: '2018-03-26', seasons: [{ season_number: 1 }, { season_number: 3, source: { tmdb_id: 33, season_number: 1 } }] },
+  })
+  // Saved as the third season's own series, before the season was linked to it
+  const storedSeries = (fields = {}) => stored({ mediaType: 'tv', tmdbId: 33, title: 'The Dread: Salt and Ash', ...fields })
+
+  it('an item saved as one of its seasons shows the library’s show, everywhere a list is read', async () => {
+    mockLibrary.shows = [dread()]
+    const item = storedSeries()
+
+    const [listed] = await list()
+    expect(listed).toMatchObject({ id: item._id.toString(), title: 'The Dread', tmdbId: 10, isInternal: true })
+    expect(await list({ internalOnly: true })).toMatchObject([{ title: 'The Dread' }])
+    expect(await list({ internalOnly: true, countOnly: true })).toBe(1)
+    const [card] = await getMinimalCardDataForPlaylist([item], null, true, { access: FULL_LIBRARY })
+    expect(card).toMatchObject({ isAvailable: true, title: 'The Dread' })
+    expect(mockFetchTmdb).not.toHaveBeenCalled()
+    // Its id is kept: the link is a setting that can change back
+    expect(mockItems[0].tmdbId).toBe(33)
+  })
+
+  it('is on the list when that series is, so it is not added twice and a toggle takes it off', async () => {
+    mockLibrary.shows = [dread()]
+    const item = storedSeries()
+    const asShow = { tmdbId: 10, linkedIds: [33], libraryMediaId: DREAD, mediaType: 'tv', title: 'The Dread', playlistId: PLAYLIST_ID, access: FULL_LIBRARY }
+
+    expect(await checkWatchlistStatus(null, 10, PLAYLIST_ID, 'tv', DREAD, [33])).toMatchObject({ id: item._id.toString() })
+    await expect(addToWatchlist(asShow)).rejects.toThrow('Item already exists in this playlist')
+    expect(mockItems).toHaveLength(1)
+    expect(await toggleWatchlist(asShow)).toMatchObject({ action: 'removed', success: true })
+    expect(mockItems).toEqual([])
+  })
+
+  it('a title with the id for its own is that title, not the show with a season of it', async () => {
+    mockLibrary.shows = [{ ...dread(), _id: new ObjectId(), mediaId: 'mid:33', title: 'Salt and Ash', originalTitle: 'Salt and Ash', metadata: { id: 33 } }, dread()]
+    storedSeries()
+    expect(await list()).toMatchObject([{ title: 'Salt and Ash', tmdbId: 33 }])
   })
 })

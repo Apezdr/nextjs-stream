@@ -13,6 +13,7 @@ import { getFullImageUrl } from '@src/utils'
 import { isTmdbNotFound, missingFromLibraryMedia, missingFromTmdbMedia } from './tmdbMissing.js'
 import { fetchTmdbFromBackend } from '@src/utils/tmdb/backendClient'
 import { mediaLinkKey } from '@src/utils/media/urlParser'
+import { TMDB_ID_FIELDS, titlesByTmdbId, tmdbIdFilter } from '@src/utils/media/tmdbIds'
 import { libraryMovieFilter, libraryShowFilter } from '@src/utils/mediaVisibility'
 import { assertLibraryAccess } from '@src/lib/roles/libraryScope'
 import { isLibraryMediaId, titleKey } from './playlistMerge.js'
@@ -41,7 +42,6 @@ const SHARED_PROJECTION = {
   posterBlurhash: 1,
   backdrop: 1,
   backdropBlurhash: 1,
-  'metadata.id': 1,
   'metadata.poster_path': 1,
   'metadata.backdrop_path': 1,
   'metadata.overview': 1,
@@ -49,8 +49,8 @@ const SHARED_PROJECTION = {
   'metadata.vote_average': 1,
 }
 const LIBRARY_PROJECTION = {
-  movie: { ...SHARED_PROJECTION, 'metadata.release_date': 1 },
-  tv: { ...SHARED_PROJECTION, 'metadata.first_air_date': 1 },
+  movie: { ...SHARED_PROJECTION, ...TMDB_ID_FIELDS.movie, 'metadata.release_date': 1 },
+  tv: { ...SHARED_PROJECTION, ...TMDB_ID_FIELDS.tv, 'metadata.first_air_date': 1 },
 }
 
 /**
@@ -61,7 +61,7 @@ const LIBRARY_PROJECTION = {
  */
 async function findLibraryTitles(db, mediaType, { tmdbIds, libraryMediaIds }, access) {
   const asked = []
-  if (tmdbIds.length > 0) asked.push({ 'metadata.id': { $in: tmdbIds } })
+  if (tmdbIds.length > 0) asked.push(tmdbIdFilter(mediaType, tmdbIds))
   if (libraryMediaIds.length > 0) asked.push({ mediaId: { $in: libraryMediaIds } })
   if (asked.length === 0) return []
 
@@ -165,19 +165,19 @@ async function batchResolveMediaInternal(items, options = {}) {
   const foundKeys = new Set()
 
   for (const [mediaType, documents] of [['movie', movies], ['tv', tvShows]]) {
+    // The media carries the title's own TMDB id, whichever of its ids asked for it
+    for (const [tmdbId, document] of titlesByTmdbId(documents)) {
+      foundKeys.add(keyOf(mediaType, tmdbId))
+      results.set(keyOf(mediaType, tmdbId), libraryMedia(document, mediaType))
+    }
     const askedLibraryIds = new Set(wanted[mediaType].libraryMediaIds)
     for (const document of documents) {
-      const media = libraryMedia(document, mediaType)
-      if (media.tmdbId) {
-        foundKeys.add(keyOf(mediaType, media.tmdbId))
-        results.set(keyOf(mediaType, media.tmdbId), media)
-      }
       if (askedLibraryIds.has(document.mediaId)) {
         const key = libraryKeyOf(mediaType, document.mediaId)
         foundKeys.add(key)
         // Carries the TMDB id the title has been given since it was added, if
         // any: the item's cue to move to the TMDB key (promoteToTmdbKey)
-        results.set(key, { ...media, libraryMediaId: document.mediaId })
+        results.set(key, { ...libraryMedia(document, mediaType), libraryMediaId: document.mediaId })
       }
     }
   }

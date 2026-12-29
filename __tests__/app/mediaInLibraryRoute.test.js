@@ -3,7 +3,7 @@
  *
  * POST /api/authenticated/media/in-library answers which TMDB titles the
  * library holds, by the rule an added watchlist item resolves with: a
- * web-visible movie or show with that TMDB id in metadata.id. The watchlist
+ * web-visible movie or show that goes by that TMDB id. The watchlist
  * search used to guess it from the first page of the library search, so a
  * library title further down was offered as TMDB-only. (The client also asked
  * a /media/find-by-tmdb route that never existed.)
@@ -41,13 +41,24 @@ it('looks up each kind by TMDB id among the visible titles, and answers the matc
   expect(response.status).toBe(200)
   const calls = Object.fromEntries(mockFind.mock.calls.map(([name, query]) => [name, query]))
   expect(calls.FlatMovies).toEqual({ $and: [{ 'metadata.id': { $in: [603, 11] } }, visibleMovieFilter()] })
-  expect(calls.FlatTVShows).toEqual({ $and: [{ 'metadata.id': { $in: [603] } }, visibleShowFilter()] })
+  expect(calls.FlatTVShows).toEqual({
+    $and: [{ $or: [{ 'metadata.id': { $in: [603] } }, { 'metadata.seasons.source.tmdb_id': { $in: [603] } }] }, visibleShowFilter()],
+  })
 
   const { items } = await response.json()
   expect(items).toEqual([
-    { tmdbId: 603, mediaType: 'movie', id: 'm1', title: 'A Film', posterURL: 'https://files.example/p.jpg', link: 'A%20Film' },
-    { tmdbId: 603, mediaType: 'tv', id: 's1', title: 'A Show', posterURL: expect.stringContaining('/s.jpg'), link: 'A%20Show' },
+    { tmdbId: 603, libraryTmdbId: 603, mediaType: 'movie', id: 'm1', title: 'A Film', posterURL: 'https://files.example/p.jpg', link: 'A%20Film' },
+    { tmdbId: 603, libraryTmdbId: 603, mediaType: 'tv', id: 's1', title: 'A Show', posterURL: expect.stringContaining('/s.jpg'), link: 'A%20Show' },
   ])
+})
+
+it('answers a series that is a season of a library show with that show, and only the ids asked about', async () => {
+  const seasons = [{ season_number: 1 }, { season_number: 2, source: { tmdb_id: 22, season_number: 1 } }, { season_number: 3, source: { tmdb_id: 33, season_number: 1 } }]
+  mockFind.mockResolvedValue([{ _id: { toString: () => 's1' }, title: 'The Dread', originalTitle: 'The Dread', metadata: { id: 10, seasons } }])
+
+  const { items } = await (await post({ items: [{ tmdbId: 33, mediaType: 'tv' }, { tmdbId: 44, mediaType: 'tv' }] })).json()
+
+  expect(items).toEqual([{ tmdbId: 33, libraryTmdbId: 10, mediaType: 'tv', id: 's1', title: 'The Dread', posterURL: null, link: 'The%20Dread' }])
 })
 
 it('asks only the collections it needs, and nothing for an empty list', async () => {

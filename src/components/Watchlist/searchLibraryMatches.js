@@ -17,7 +17,7 @@ export const titleKey = (mediaType, tmdbId) => `${mediaType}-${tmdbId}`
  * Which of these TMDB results the library holds, by titleKey. Throws when the
  * lookup fails: without it, library titles would be offered as TMDB-only.
  * @param {Array<{ id: number, media_type: 'movie'|'tv' }>} tmdbResults
- * @returns {Promise<Map<string, { id: string, title: string, posterURL: string|null }>>}
+ * @returns {Promise<Map<string, { id: string, libraryTmdbId: number, title: string, posterURL: string|null }>>}
  */
 export async function fetchLibraryMatches(tmdbResults) {
   const asked = new Map(tmdbResults.map((item) => [titleKey(item.media_type, item.id), item]))
@@ -52,16 +52,19 @@ export function notInPlaylist(playlistItems) {
  * TMDB results split into library titles (shaped like the library search's
  * results, so the list shows them the same way) and TMDB-only ones. A result
  * already in `shownKeys` is skipped, and every result kept is added to it, so
- * later pages never repeat a title.
+ * later pages never repeat a title. A library title goes by its own TMDB id,
+ * so a show TMDB lists as a series per season is offered once, whichever of
+ * them the search found.
  * @returns {{ internal: object[], external: object[] }}
  */
 export function splitTmdbResults({ tmdbResults, libraryMatches, keep, shownKeys }) {
   const internal = []
   const external = []
   for (const item of tmdbResults) {
-    const key = titleKey(item.media_type, item.id)
+    const match = libraryMatches.get(titleKey(item.media_type, item.id))
+    const id = match?.libraryTmdbId ?? item.id
+    const key = titleKey(item.media_type, id)
     if (shownKeys.has(key)) continue
-    const match = libraryMatches.get(key)
     const title = match?.title ?? item.title ?? item.name
     if (!keep({ key, mediaId: match?.id, title, mediaType: item.media_type })) continue
     shownKeys.add(key)
@@ -70,7 +73,7 @@ export function splitTmdbResults({ tmdbResults, libraryMatches, keep, shownKeys 
       continue
     }
     internal.push({
-      id: item.id,
+      id,
       title,
       media_type: item.media_type,
       poster_path: match.posterURL,

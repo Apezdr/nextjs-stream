@@ -140,9 +140,9 @@ const TVEpisodeDetailsComponent = ({ media }) => {
             {/* The still opens this episode's stills; the library's own frame is pinned first */}
             <ArtworkButton
               title={showTitle ? `${showTitle} · ${episodeTitle}` : episodeTitle}
-              tmdbId={media.showTmdbId ?? null}
+              tmdbId={media.seasonSource?.tmdb_id ?? media.showTmdbId ?? null}
               type="tv"
-              episode={{ season: seasonNumber, episode: episodeNumber }}
+              episode={{ season: media.seasonSource?.season_number ?? seasonNumber, episode: episodeNumber }}
               inUse={{ still: { path: metadata.still_path || null, url: media.thumbnail || null } }}
               initialTab="stills"
               fill

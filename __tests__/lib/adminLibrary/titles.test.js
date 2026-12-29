@@ -69,10 +69,14 @@ test('a show: the sum of its episodes, and the quality most of them have', async
         _id: 's1', title: 'Dark', originalTitle: 'Dark', status: 'Ended', visibleEpisodeCount: 26, rating: 8.4, initialDiscoveryDate: day('2026-07-01'),
         metadata: { id: 1, first_air_date: '2017-12-01', last_air_date: '2020-06-27' },
       },
-      { _id: 's2', title: 'Hollow', originalTitle: 'Hollow', metadata: { first_air_date: '2024-01-01' } },
+      {
+        _id: 's2', title: 'Hollow', originalTitle: 'Hollow',
+        metadata: { id: 2, first_air_date: '2024-01-01', seasons: [{ season_number: 1, source: { tmdb_id: 33, season_number: 1 } }] },
+      },
     ],
     WatchHistory: [{ normalizedVideoId: 'e1', userId: 'u1', lastUpdated: day('2026-05-01') }],
-    Watchlist: [],
+    // The series that is a season of the second show
+    Watchlist: [{ mediaType: 'tv', tmdbId: 33 }],
     LibraryKeeps: [],
     watchedEpisodes: [{ normalizedVideoId: 'e1', showId: 's1' }],
     episodeGroups: [
@@ -84,9 +88,9 @@ test('a show: the sum of its episodes, and the quality most of them have', async
   expect(dark).toMatchObject({
     key: 'tv:Dark', years: '2017–2020', seasons: 3, episodes: 26, quality: '1080p', bytes: 100e9,
     bytesByServer: { default: 40e9, server2: 60e9 }, hours: 20, addedAt: day('2026-02-01').getTime(),
-    lastWatchedAt: day('2026-05-01').getTime(), viewers: 1, rating: 8.4, notes: ['Credits error'],
+    lastWatchedAt: day('2026-05-01').getTime(), viewers: 1, onWatchlist: false, rating: 8.4, notes: ['Credits error'],
   })
-  expect(hollow).toMatchObject({ years: '2024 to now', seasons: 0, episodes: 0, bytes: 0, notes: ['No episodes'] })
+  expect(hollow).toMatchObject({ years: '2024 to now', seasons: 0, episodes: 0, bytes: 0, onWatchlist: true, notes: ['No episodes'] })
 })
 
 test('quality is the resolution and the best HDR format', () => {

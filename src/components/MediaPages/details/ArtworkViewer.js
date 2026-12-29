@@ -54,7 +54,7 @@ async function fetchImages(url) {
  * @param {number|string|null} [props.tmdbId]
  * @param {'movie'|'tv'} props.type
  * @param {Object} [props.inUse] - see buildArtworkTabs
- * @param {{ season: number, episode: number }|null} [props.episode] - list this episode's stills (tmdbId is then the SHOW's id) instead of the title's artwork
+ * @param {{ season: number, episode: number }|null} [props.episode] - list this episode's stills (tmdbId is then the series', and the season its number there) instead of the title's artwork
  * @param {'posters'|'backdrops'|'logos'|'stills'} [props.initialTab]
  */
 export default function ArtworkViewer({ open, onClose, title, tmdbId = null, type, inUse = {}, episode = null, initialTab = 'posters' }) {

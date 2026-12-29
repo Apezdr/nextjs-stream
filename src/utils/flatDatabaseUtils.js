@@ -2427,6 +2427,9 @@ export async function getFlatRequestedMedia({
             // Add parent show data for watchlist functionality
             showMediaId: tvShow._id.toString(),
             showTmdbId: tvShow.metadata?.id,
+            // Where the season is on TMDB when another series describes it
+            // (media/tmdbIds.js): { tmdb_id, season_number }
+            seasonSource: seasonData.metadata?.source ?? null,
             // Season data
             seasonId: episodeData.seasonId.toString(),
             title: episodeData.title, // Use episode title

@@ -8,7 +8,7 @@
  * meta line, the actions and the details panel without throwing.
  */
 
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 
 jest.mock('react', () => ({
   ...jest.requireActual('react'),
@@ -22,10 +22,8 @@ jest.mock('next/image', () => ({
   default: ({ src, alt, fill, priority, quality, placeholder, blurDataURL, sizes, ...rest }) => <img src={typeof src === 'string' ? src : ''} alt={alt} {...rest} />,
 }))
 
-jest.mock('swr', () => ({
-  __esModule: true,
-  default: () => ({ data: undefined, error: undefined, isLoading: false }),
-}))
+const mockSwr = jest.fn(() => ({ data: undefined, error: undefined, isLoading: false }))
+jest.mock('swr', () => ({ __esModule: true, default: (...args) => mockSwr(...args) }))
 
 // The viewer's own live sessions, as the one store would hand them to the "watching now" line
 let mockOwn = { sessions: [], offsetMs: 0 }
@@ -69,6 +67,8 @@ jest.mock('react-dom', () => ({
 
 const MovieDetailsComponent = require('@components/MediaPages/MovieDetailsComponent').default
 const TVEpisodeDetailsComponent = require('@components/MediaPages/TVEpisodeDetailsComponent').default
+// Loaded on demand by the page: loading it here keeps the first click inside findByRole's second
+require('@components/MediaPages/details/ArtworkViewer')
 
 const paused = (fields) => ({ id: 'row-1', sessionId: 's1', state: 'paused', position: 600, positionAt: null, device: { type: 'tv', label: 'TV', platform: 'Android' }, ...fields })
 
@@ -361,6 +361,26 @@ describe('TVEpisodeDetailsComponent', () => {
 
     // Where the files live is not a viewer's business
     expect(document.body.textContent).not.toMatch(/files\.example\.com/)
+  })
+
+  // What the stills viewer asks for once the still is opened
+  const stillsAskedFor = async (media) => {
+    mockSwr.mockClear()
+    render(<TVEpisodeDetailsComponent media={media} />)
+    fireEvent.click(screen.getByRole('button', { name: /^View artwork for/ }))
+    // The portal mock above puts the dialog inside the page it hides
+    await screen.findByRole('dialog', { hidden: true })
+    return mockSwr.mock.calls.map(([key]) => key).filter((key) => String(key).includes('/episode/images'))
+  }
+
+  it('asks for the stills under the show and its season number', async () => {
+    const asked = await stillsAskedFor({ ...withNeighbours, seasonSource: null })
+    expect(new Set(asked)).toEqual(new Set(['/api/authenticated/tmdb/episode/images?tmdb_id=108545&season=1&episode=1']))
+  })
+
+  it('asks for them under the series TMDB has the season as, by its number there, when the season is linked to one', async () => {
+    const asked = await stillsAskedFor({ ...withNeighbours, seasonNumber: 3, episodeNumber: 5, seasonSource: { tmdb_id: 777, season_number: 1 } })
+    expect(new Set(asked)).toEqual(new Set(['/api/authenticated/tmdb/episode/images?tmdb_id=777&season=1&episode=5']))
   })
 
   it('sets the cast beside the details when the episode has one', () => {
