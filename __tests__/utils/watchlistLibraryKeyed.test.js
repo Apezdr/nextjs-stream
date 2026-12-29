@@ -484,6 +484,13 @@ describe('a show TMDB lists as a series per season', () => {
     expect(mockItems).toEqual([])
   })
 
+  it('its own item is the one found when the list holds both', async () => {
+    mockLibrary.shows = [dread()]
+    storedSeries()
+    const own = stored({ mediaType: 'tv', tmdbId: 10, title: 'The Dread' })
+    expect(await checkWatchlistStatus(null, 10, PLAYLIST_ID, 'tv', DREAD, [33])).toMatchObject({ id: own._id.toString() })
+  })
+
   it('a title with the id for its own is that title, not the show with a season of it', async () => {
     mockLibrary.shows = [{ ...dread(), _id: new ObjectId(), mediaId: 'mid:33', title: 'Salt and Ash', originalTitle: 'Salt and Ash', metadata: { id: 33 } }, dread()]
     storedSeries()
