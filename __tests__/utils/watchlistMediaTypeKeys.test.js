@@ -10,10 +10,8 @@
 
 const mockDb = { movies: [], shows: [], comingSoon: [] }
 
-const inLibrary = (documents, query) => {
-  const ids = query.$and[0]['metadata.id'].$in
-  return documents.filter((document) => ids.includes(document.metadata.id))
-}
+const { matches: mockMatches } = require('../helpers/memoryMongo')
+const inLibrary = (documents, query) => documents.filter((document) => mockMatches(document, query))
 const matches = (document, condition) =>
   Object.entries(condition).every(([field, value]) =>
     value && value.$in ? value.$in.includes(document[field]) : document[field] === value
@@ -112,7 +110,7 @@ test('Coming Soon lookups keep the two titles apart', async () => {
 })
 
 test('a movie arriving clears its own Coming Soon, not the show’s that shares its number', async () => {
-  mockDb.movies = [{ metadata: { id: 1399 } }]
+  mockDb.movies = [{ videoURL: '/film.mp4', metadata: { id: 1399 } }]
   mockDb.comingSoon = [
     { tmdbId: 1399, mediaType: 'movie' },
     { tmdbId: 1399, mediaType: 'tv' },
@@ -120,4 +118,16 @@ test('a movie arriving clears its own Coming Soon, not the show’s that shares 
 
   await expect(cleanExpiredComingSoon()).resolves.toBe(1)
   expect(mockDb.comingSoon).toEqual([{ tmdbId: 1399, mediaType: 'tv' }])
+})
+
+test('a show arriving clears the Coming Soon of a series that is one of its seasons', async () => {
+  mockDb.shows = [{ metadata: { id: 10, seasons: [{ season_number: 1 }, { season_number: 2, source: { tmdb_id: 33, season_number: 1 } }] } }]
+  mockDb.comingSoon = [
+    { tmdbId: 33, mediaType: 'tv' },
+    { tmdbId: 33, mediaType: 'movie' },
+    { tmdbId: 44, mediaType: 'tv' },
+  ]
+
+  await expect(cleanExpiredComingSoon()).resolves.toBe(1)
+  expect(mockDb.comingSoon.map((entry) => `${entry.mediaType}:${entry.tmdbId}`)).toEqual(['movie:33', 'tv:44'])
 })

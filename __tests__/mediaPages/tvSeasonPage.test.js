@@ -20,11 +20,8 @@ jest.mock('next/image', () => ({
   default: ({ src, alt, fill, priority, quality, placeholder, blurDataURL, sizes, ...rest }) => <img src={typeof src === 'string' ? src : ''} alt={alt} {...rest} />,
 }))
 
-jest.mock('swr', () => ({
-  __esModule: true,
-  default: () => ({ data: undefined, error: undefined, isLoading: false }),
-  mutate: jest.fn(),
-}))
+const mockSwr = jest.fn(() => ({ data: undefined, error: undefined, isLoading: false }))
+jest.mock('swr', () => ({ __esModule: true, default: (...args) => mockSwr(...args), mutate: jest.fn() }))
 
 // The viewer's own live sessions, as the one store would hand them to the "watching now" line
 let mockOwn = { sessions: [], offsetMs: 0 }
@@ -76,6 +73,8 @@ jest.mock('@src/utils/watchHistoryUtils', () => ({
 
 const { getFlatTVSeasonWithEpisodes } = require('@src/utils/flatDatabaseUtils')
 const TVEpisodesListComponent = require('@components/MediaPages/TVEpisodesListComponent').default
+// Loaded on demand by the page: loading it here keeps the first click inside findByRole's second
+require('@components/MediaPages/details/ArtworkViewer')
 
 const episode = (e, title, extra = {}) => ({
   _id: `e1${e}`,
@@ -156,6 +155,19 @@ beforeEach(() => {
 })
 
 describe('TVEpisodesListComponent', () => {
+  it.each([
+    ['the show’s', season.metadata, 66992],
+    ['that of the series TMDB has the season as, when it is linked to one', { ...season.metadata, source: { tmdb_id: 777, season_number: 1 } }, 777],
+  ])('opens the artwork: %s', async (_which, metadata, tmdbId) => {
+    getFlatTVSeasonWithEpisodes.mockResolvedValue({ ...season, metadata })
+    mockSwr.mockClear()
+    await renderSeason()
+    fireEvent.click(screen.getByRole('button', { name: /^View artwork for/ }))
+    await screen.findByRole('dialog')
+    const asked = mockSwr.mock.calls.map(([key]) => key).filter((key) => String(key).includes('/tmdb/images/'))
+    expect(new Set(asked)).toEqual(new Set([`/api/authenticated/tmdb/images/tv?tmdb_id=${tmdbId}`]))
+  })
+
   it('composes the hero around the season\'s next-up episode and lists every episode with its state', async () => {
     mockHistory['mid:abc:s01e01'] = { playbackTime: 509, lastWatched: '2026-09-01T20:00:00.000Z', isWatched: true, completed: false, progressPercent: 13.3 }
     mockHistory['mid:abc:s01e03'] = { playbackTime: 2900, lastWatched: '2026-08-01T20:00:00.000Z', isWatched: true, completed: true, progressPercent: 98.6 }

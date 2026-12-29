@@ -391,7 +391,11 @@ export async function DELETE(req) {
  * moved to the TMDB key by whoever looks for it next. The library id only
  * ever comes from the catalog, never from the request.
  *
- * @returns {Promise<{ error: Response } | { tmdbId?: number, libraryMediaId?: string }>}
+ * A show can go by more than one TMDB id: a series that is one of its seasons
+ * (media/tmdbIds.js). Named by any of them, it is kept under its own, so a list
+ * holds it once. `linkedIds` are the others, for finding an item saved earlier.
+ *
+ * @returns {Promise<{ error: Response } | { tmdbId?: number, linkedIds?: number[], libraryMediaId?: string }>}
  */
 async function identifyTitle({ mediaId, tmdbId, mediaType }, user) {
   if (!mediaId) return { tmdbId }
@@ -411,13 +415,10 @@ async function identifyTitle({ mediaId, tmdbId, mediaType }, user) {
     }
   }
 
-  if (tmdbId) {
-    // The library id rides along only when the library agrees which title this is
-    const sameTitle = identity.tmdbId !== null && identity.tmdbId === Number(tmdbId)
-    return { tmdbId, libraryMediaId: (sameTitle && identity.libraryMediaId) || undefined }
-  }
+  // What the library says rides along only when it agrees which title this is
+  if (tmdbId && ![identity.tmdbId, ...identity.linkedIds].includes(Number(tmdbId))) return { tmdbId }
   if (identity.tmdbId) {
-    return { tmdbId: identity.tmdbId, libraryMediaId: identity.libraryMediaId || undefined }
+    return { tmdbId: identity.tmdbId, linkedIds: identity.linkedIds, libraryMediaId: identity.libraryMediaId || undefined }
   }
   if (identity.libraryMediaId) {
     return { libraryMediaId: identity.libraryMediaId }
@@ -450,7 +451,7 @@ async function findRequestedItem({ mediaId, tmdbId, playlistId, mediaType }, use
   if (mediaId && mediaType) {
     const identified = await identifyTitle({ mediaId, tmdbId: numericTmdbId, mediaType }, user)
     if (!identified.error) {
-      return checkWatchlistStatus(mediaId, identified.tmdbId, playlistId, mediaType, identified.libraryMediaId)
+      return checkWatchlistStatus(mediaId, identified.tmdbId, playlistId, mediaType, identified.libraryMediaId, identified.linkedIds)
     }
   }
 
@@ -499,6 +500,7 @@ async function handleAddToWatchlist(req, body, user) {
     const addedItem = await addToWatchlist({
       ...validatedItem,
       libraryMediaId: identified.libraryMediaId,
+      linkedIds: identified.linkedIds,
       playlistId,
       access: await libraryAccessFor(user)
     })
@@ -599,6 +601,7 @@ async function handleToggleWatchlist(req, body, user) {
     const result = await toggleWatchlist({
       ...validatedItem,
       libraryMediaId: identified.libraryMediaId,
+      linkedIds: identified.linkedIds,
       playlistId,
       access: await libraryAccessFor(user)
     })

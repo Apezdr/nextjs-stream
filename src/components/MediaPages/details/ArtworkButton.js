@@ -26,7 +26,7 @@ const ArtworkViewer = dynamic(() => import('./ArtworkViewer'), { ssr: false })
  * @param {number|string|null} [props.tmdbId]
  * @param {'movie'|'tv'} props.type
  * @param {Object} [props.inUse] - `{ poster, backdrop, logo }`, each `{ path, url, label? }`; see buildArtworkTabs
- * @param {{ season: number, episode: number }|null} [props.episode] - open this episode's stills instead (tmdbId is then the show's id)
+ * @param {{ season: number, episode: number }|null} [props.episode] - open this episode's stills instead (tmdbId is then the series', and the season its number there)
  * @param {'posters'|'backdrops'|'logos'|'stills'} [props.initialTab]
  * @param {boolean} [props.fill] - the child takes its width from its container (an episode still) rather than carrying its own (a poster)
  * @param {string} [props.className]

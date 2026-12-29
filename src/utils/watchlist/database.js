@@ -4,6 +4,7 @@ import { cache } from 'react'
 import clientPromise from '@src/lib/mongodb'
 import { ObjectId } from 'mongodb'
 import { mediaLinkKey } from '@src/utils/media/urlParser'
+import { TMDB_ID_FIELDS, linkedTmdbIds, titlesByTmdbId, tmdbIdFilter } from '@src/utils/media/tmdbIds'
 import { batchResolveMedia } from './mediaResolver.js'
 import { isLibraryMediaId, titleKey } from './playlistMerge.js'
 import { LIBRARY_MISSING_TITLE, asResolvedMedia, untitledLabel } from './tmdbMissing.js'
@@ -565,25 +566,25 @@ export const getUserWatchlist = cache(async function getUserWatchlist({
 
       // Check which titles exist in library AND are web-visible
       // (must agree with checkLibraryAvailability or items oscillate)
-      const inLibrary = (collectionName, tmdbIds, libraryIds, visible) => {
+      const inLibrary = (mediaType, collectionName, tmdbIds, libraryIds, visible) => {
         const asked = []
-        if (tmdbIds.length > 0) asked.push({ 'metadata.id': { $in: tmdbIds } })
+        if (tmdbIds.length > 0) asked.push(tmdbIdFilter(mediaType, tmdbIds))
         if (libraryIds.length > 0) asked.push({ mediaId: { $in: libraryIds } })
         if (asked.length === 0) return Promise.resolve([])
         return db.collection(collectionName).find(
           { $and: [asked.length === 1 ? asked[0] : { $or: asked }, visible] },
-          { projection: { 'metadata.id': 1, mediaId: 1 } }
+          { projection: { ...TMDB_ID_FIELDS[mediaType], mediaId: 1 } }
         ).toArray()
       }
       const [movieMatches, tvMatches] = await Promise.all([
-        inLibrary('FlatMovies', movieTmdbIds, movieLibraryIds, libraryMovieFilter(access)),
-        inLibrary('FlatTVShows', tvTmdbIds, tvLibraryIds, libraryShowFilter(access)),
+        inLibrary('movie', 'FlatMovies', movieTmdbIds, movieLibraryIds, libraryMovieFilter(access)),
+        inLibrary('tv', 'FlatTVShows', tvTmdbIds, tvLibraryIds, libraryShowFilter(access)),
       ])
 
       // Available titles, each within its own type: a movie in the library
       // says nothing about the show that shares its TMDB number
-      const availableMovieIds = movieMatches.map(m => m.metadata?.id).filter(Boolean)
-      const availableTvIds = tvMatches.map(t => t.metadata?.id).filter(Boolean)
+      const availableMovieIds = [...titlesByTmdbId(movieMatches).keys()]
+      const availableTvIds = [...titlesByTmdbId(tvMatches).keys()]
       const present = (matches, asked) => {
         const found = new Set(matches.map(match => match.mediaId))
         return asked.filter(libraryMediaId => found.has(libraryMediaId))
@@ -743,6 +744,8 @@ export const getUserWatchlist = cache(async function getUserWatchlist({
  * @param {string} [item.libraryMediaId] - The title's library id ('mid:…'), from the catalog and never
  *   from the client. The key for a library title with no TMDB id. Beside a TMDB id it only finds an item
  *   saved before the title had one, which then moves to the TMDB key
+ * @param {number[]} [item.linkedIds] - The TMDB series the show's seasons are linked to (findLibraryTitleIdentity):
+ *   a playlist that holds one of them holds the show
  * @param {string} item.mediaType - 'movie' or 'tv'
  * @param {string} item.title - Media title
  * @param {boolean} [item.isExternal=false] - Whether this is external TMDB-only media
@@ -756,6 +759,7 @@ export async function addToWatchlist({
   mediaId,
   tmdbId,
   libraryMediaId = null,
+  linkedIds = [],
   mediaType,
   title,
   isExternal = false,
@@ -823,6 +827,13 @@ export async function addToWatchlist({
         libraryMediaId,
         tmdbId: numericTmdbId,
       })
+    }
+
+    if (
+      linkedIds.length > 0 &&
+      (await collection.findOne({ playlistId: playlistObjectId, mediaType, tmdbId: { $in: linkedIds } }))
+    ) {
+      throw new Error('Item already exists in this playlist')
     }
 
     // Minimal watchlist entry; the playlist, the title's id and media type come
@@ -1014,6 +1025,8 @@ async function deleteRemovableItems(db, itemObjectIds, user) {
  * @param {string} [libraryMediaId] - The title's library id ('mid:…'), from the catalog
  *   (findLibraryTitleIdentity). Alone, it is the key of a title with no TMDB id. Beside a TMDB id, it
  *   finds an item saved before the title had one and moves it to the TMDB key
+ * @param {number[]} [linkedIds] - The TMDB series the show's seasons are linked to
+ *   (findLibraryTitleIdentity): an item saved as one of them is this show's too
  * @returns {Promise<Object|null>} Watchlist item if exists, null otherwise
  */
 export const checkWatchlistStatus = cache(async function checkWatchlistStatus(
@@ -1021,7 +1034,8 @@ export const checkWatchlistStatus = cache(async function checkWatchlistStatus(
   tmdbId = null,
   playlistId = null,
   mediaType = null,
-  libraryMediaId = null
+  libraryMediaId = null,
+  linkedIds = []
 ) {
   const session = await getSession()
 
@@ -1096,6 +1110,12 @@ export const checkWatchlistStatus = cache(async function checkWatchlistStatus(
       if (promoted) item = await collection.findOne(query)
     }
 
+    // Saved as a series that is one of the show's seasons. The item keeps that
+    // id: which series a season is linked to is a setting that can change back.
+    if (!item && tmdbId && typed && linkedIds.length > 0) {
+      item = await collection.findOne({ ...query, tmdbId: { $in: linkedIds } })
+    }
+
     if (!item) {
       return null
     }
@@ -1127,7 +1147,8 @@ export const checkWatchlistStatus = cache(async function checkWatchlistStatus(
  * @param {string} mediaId - The catalog document's _id, or the title's library id
  * @param {string} mediaType - Media type ('movie' or 'tv')
  * @param {import('@src/lib/roles/libraryScope').LibraryAccess} access - The caller's library access: a title outside it is not found
- * @returns {Promise<{ tmdbId: number|null, libraryMediaId: string|null }|null>} Null when the caller's library has no such title
+ * @returns {Promise<{ tmdbId: number|null, linkedIds: number[], libraryMediaId: string|null }|null>} Null when the caller's
+ *   library has no such title. `linkedIds`: the TMDB series a show's seasons are linked to (media/tmdbIds.js)
  */
 export async function findLibraryTitleIdentity(mediaId, mediaType, access) {
   assertLibraryAccess(access)
@@ -1144,12 +1165,13 @@ export async function findLibraryTitleIdentity(mediaId, mediaType, access) {
     .collection(mediaType === 'movie' ? 'FlatMovies' : 'FlatTVShows')
     .findOne(
       { ...named, ...(mediaType === 'movie' ? scopeMovieFilter(access) : scopeShowFilter(access)) },
-      { projection: { 'metadata.id': 1, mediaId: 1 } }
+      { projection: { ...TMDB_ID_FIELDS[mediaType], mediaId: 1 } }
     )
   if (!media) return null
 
   return {
     tmdbId: media.metadata?.id || null,
+    linkedIds: linkedTmdbIds(media),
     libraryMediaId: isLibraryMediaId(media.mediaId) ? media.mediaId : null,
   }
 }
@@ -2584,8 +2606,8 @@ export async function cleanExpiredComingSoon() {
       ? db
           .collection('FlatMovies')
           .find(
-            { $and: [{ 'metadata.id': { $in: movieTmdbIds } }, libraryMovieFilter(access)] },
-            { projection: { 'metadata.id': 1 } }
+            { $and: [tmdbIdFilter('movie', movieTmdbIds), libraryMovieFilter(access)] },
+            { projection: TMDB_ID_FIELDS.movie }
           )
           .toArray()
       : Promise.resolve([]),
@@ -2593,8 +2615,8 @@ export async function cleanExpiredComingSoon() {
       ? db
           .collection('FlatTVShows')
           .find(
-            { $and: [{ 'metadata.id': { $in: tvTmdbIds } }, libraryShowFilter(access)] },
-            { projection: { 'metadata.id': 1 } }
+            { $and: [tmdbIdFilter('tv', tvTmdbIds), libraryShowFilter(access)] },
+            { projection: TMDB_ID_FIELDS.tv }
           )
           .toArray()
       : Promise.resolve([]),
@@ -2602,8 +2624,8 @@ export async function cleanExpiredComingSoon() {
 
   // TMDB ids that are now available, per type: a movie arriving must not
   // clear the Coming Soon of a show that shares its number, or vice versa
-  const availableMovieIds = movieMatches.map((m) => m.metadata?.id).filter(Boolean)
-  const availableTvIds = tvMatches.map((t) => t.metadata?.id).filter(Boolean)
+  const availableMovieIds = [...titlesByTmdbId(movieMatches).keys()]
+  const availableTvIds = [...titlesByTmdbId(tvMatches).keys()]
 
   if (availableMovieIds.length === 0 && availableTvIds.length === 0) {
     return 0
@@ -2692,40 +2714,43 @@ export async function getMinimalCardDataForPlaylist(watchlistItems, playlist = n
       // The library id: matches a library-keyed item to its title, and is
       // left off the card (see the available branch below)
       mediaId: 1,
-      'metadata.id': 1,
       'metadata.release_date': 1,
       'metadata.first_air_date': 1
     }
 
     // Web-hidden titles are excluded here so they fall through to the
     // unavailable card branch below (degrade to unavailable, not dead-end)
-    const inLibrary = (collectionName, tmdbIds, libraryIds, visible) => {
+    const inLibrary = (mediaType, collectionName, tmdbIds, libraryIds, visible) => {
       const asked = []
-      if (tmdbIds.length > 0) asked.push({ 'metadata.id': { $in: tmdbIds } })
+      if (tmdbIds.length > 0) asked.push(tmdbIdFilter(mediaType, tmdbIds))
       if (libraryIds.length > 0) asked.push({ mediaId: { $in: libraryIds } })
       if (asked.length === 0) return Promise.resolve([])
       return db
         .collection(collectionName)
-        .find({ $and: [asked.length === 1 ? asked[0] : { $or: asked }, visible] }, { projection: minimalProjection })
+        .find(
+          { $and: [asked.length === 1 ? asked[0] : { $or: asked }, visible] },
+          { projection: { ...minimalProjection, ...TMDB_ID_FIELDS[mediaType] } }
+        )
         .toArray()
     }
 
     const [movies, tvShows] = await Promise.all([
-      inLibrary('FlatMovies', movieTmdbIds, movieLibraryIds, libraryMovieFilter(access)),
-      inLibrary('FlatTVShows', tvTmdbIds, tvLibraryIds, libraryShowFilter(access)),
+      inLibrary('movie', 'FlatMovies', movieTmdbIds, movieLibraryIds, libraryMovieFilter(access)),
+      inLibrary('tv', 'FlatTVShows', tvTmdbIds, tvLibraryIds, libraryShowFilter(access)),
     ])
 
     // titleKey -> available media document. Keyed by type too: TMDB ids
-    // repeat across media types. A title is entered under its TMDB id, and
-    // under its library id for the items keyed on that.
+    // repeat across media types. A title is entered under every TMDB id it goes
+    // by, and under its library id for the items keyed on that.
     const availableMediaMap = new Map()
     for (const [mediaType, documents, libraryIds] of [
       ['movie', movies, new Set(movieLibraryIds)],
       ['tv', tvShows, new Set(tvLibraryIds)],
     ]) {
+      for (const [tmdbId, item] of titlesByTmdbId(documents)) {
+        availableMediaMap.set(titleKey({ mediaType, tmdbId }), item)
+      }
       for (const item of documents) {
-        const tmdbId = item.metadata?.id
-        if (tmdbId) availableMediaMap.set(titleKey({ mediaType, tmdbId }), item)
         if (libraryIds.has(item.mediaId)) {
           availableMediaMap.set(titleKey({ mediaType, libraryMediaId: item.mediaId }), item)
         }

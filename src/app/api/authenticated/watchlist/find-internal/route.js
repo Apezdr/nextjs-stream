@@ -1,6 +1,7 @@
 import { approvedGate } from '@src/lib/roles/gates'
 import { libraryAccessFor } from '@src/lib/roles/libraryAccess'
 import { scopeMovieFilter, scopeShowFilter } from '@src/utils/mediaVisibility'
+import { TMDB_ID_FIELDS, titlesByTmdbId, tmdbIdFilter } from '@src/utils/media/tmdbIds'
 import clientPromise from '@src/lib/mongodb'
 import { ObjectId } from 'mongodb'
 
@@ -48,16 +49,19 @@ export async function POST(req) {
     
     // A title outside the caller's scope is not the library's, as far as they can tell
     const access = await libraryAccessFor(authResult)
-    const media = await db.collection(collection).findOne({
-      'metadata.id': tmdbIdInt,
-      ...(mediaType === 'movie' ? scopeMovieFilter(access) : scopeShowFilter(access))
+    const found = await db.collection(collection).find({
+      $and: [
+        tmdbIdFilter(mediaType, [tmdbIdInt]),
+        mediaType === 'movie' ? scopeMovieFilter(access) : scopeShowFilter(access)
+      ]
     }, {
       projection: {
         _id: 1,
         title: 1,
-        'metadata.id': 1
+        ...TMDB_ID_FIELDS[mediaType]
       }
-    })
+    }).toArray()
+    const media = titlesByTmdbId(found).get(tmdbIdInt)
 
     return new Response(
       JSON.stringify({

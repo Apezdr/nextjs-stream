@@ -10,6 +10,7 @@ import { deletedLibraryIds } from '@src/lib/arr/requestLog'
 import clientPromise from '@src/lib/mongodb'
 import { getFullImageUrl } from '@src/utils'
 import { displayTitleOf, resolutionLabel, yearOf } from '@src/utils/media/detailsFacts'
+import { TMDB_ID_FIELDS, linkedTmdbIds } from '@src/utils/media/tmdbIds'
 import { isShowWebVisible, isWebVisible } from '@src/utils/mediaVisibility'
 import { hasTitleIdentity, titleKey } from '@src/utils/watchlist/playlistMerge'
 import { listKeptKeys } from './keeps'
@@ -72,7 +73,6 @@ const TITLE_FIELDS = {
   initialDiscoveryDate: 1,
   creditsStatus: 1,
   manualEntry: 1,
-  'metadata.id': 1,
   'metadata.title': 1,
   'metadata.name': 1,
   'metadata.poster_path': 1,
@@ -120,6 +120,7 @@ export async function listLibraryTitles(): Promise<LibraryTitle[]> {
       .find({}, {
         projection: {
           ...TITLE_FIELDS,
+          ...TMDB_ID_FIELDS.movie,
           'metadata.release_date': 1,
           normalizedVideoId: 1,
           videoURL: 1,
@@ -141,6 +142,7 @@ export async function listLibraryTitles(): Promise<LibraryTitle[]> {
       .find({}, {
         projection: {
           ...TITLE_FIELDS,
+          ...TMDB_ID_FIELDS.tv,
           'metadata.first_air_date': 1,
           'metadata.last_air_date': 1,
           'metadata.status': 1,
@@ -212,7 +214,8 @@ export async function listLibraryTitles(): Promise<LibraryTitle[]> {
       lastWatchedAt: watched?.lastWatchedAt ?? null,
       viewers: watched?.viewers ?? 0,
       onWatchlist:
-        wanted.has(titleKey({ mediaType: kind, tmdbId: doc.metadata?.id })) || wanted.has(`${kind}:${doc.mediaId}`),
+        [doc.metadata?.id, ...linkedTmdbIds(doc)].some((tmdbId) => wanted.has(titleKey({ mediaType: kind, tmdbId }))) ||
+        wanted.has(`${kind}:${doc.mediaId}`),
       kept: kept.has(key),
       deleted: deleted.has(String(doc._id)),
       votes: doc.metadata?.vote_count ?? null,

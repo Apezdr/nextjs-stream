@@ -13,6 +13,7 @@
 import 'server-only'
 import { createHash } from 'crypto'
 import clientPromise from '@src/lib/mongodb'
+import { TMDB_ID_FIELDS, linkedTmdbIds } from '@src/utils/media/tmdbIds'
 import {
   EMPTY_SCOPE,
   FULL_LIBRARY,
@@ -46,7 +47,8 @@ export function scopeIdOf(scope: LibraryScope): string {
 interface CatalogTitle {
   id: string
   originalTitle: string | null
-  tmdbId: number | null
+  /** Its own TMDB id, if any, and those of the series its seasons are linked to. */
+  tmdbIds: number[]
   /** The title's durable library id ('mid:…'): what a watchlist item is keyed on when there is no TMDB id. */
   mediaId: string | null
   rating: string | null
@@ -62,15 +64,15 @@ let catalog: { at: number; value: Promise<Catalog> } | null = null
 async function readCatalog(): Promise<Catalog> {
   const db = (await clientPromise).db('Media')
   // library-scope: the catalog every scope is classified from, by scopeRule
-  const projection = { projection: { _id: 1, originalTitle: 1, mediaId: 1, 'metadata.id': 1, 'metadata.rating': 1 } }
+  const fields = { _id: 1, originalTitle: 1, mediaId: 1, 'metadata.rating': 1 }
   const [movies, shows] = await Promise.all([
-    db.collection('FlatMovies').find({}, projection).toArray(),
-    db.collection('FlatTVShows').find({}, projection).toArray(),
+    db.collection('FlatMovies').find({}, { projection: { ...fields, ...TMDB_ID_FIELDS.movie } }).toArray(),
+    db.collection('FlatTVShows').find({}, { projection: { ...fields, ...TMDB_ID_FIELDS.tv } }).toArray(),
   ])
   const shape = (doc: Record<string, any>): CatalogTitle => ({
     id: String(doc._id),
     originalTitle: typeof doc.originalTitle === 'string' ? doc.originalTitle : null,
-    tmdbId: Number.isFinite(doc.metadata?.id) ? doc.metadata.id : null,
+    tmdbIds: [doc.metadata?.id, ...linkedTmdbIds(doc)].filter(Number.isFinite),
     mediaId: typeof doc.mediaId === 'string' && doc.mediaId.startsWith('mid:') ? doc.mediaId : null,
     rating: typeof doc.metadata?.rating === 'string' ? doc.metadata.rating : null,
   })
@@ -117,13 +119,13 @@ function buildIndex(scope: LibraryScope, { movies, shows }: Catalog): ScopeIndex
     const left: CatalogTitle[] = []
     for (const title of titles) (inScope(asDoc(title)) ? held : left).push(title)
     // A TMDB id with any document in scope stays: it is the viewer's
-    const heldIds = new Set(held.map((title) => title.tmdbId))
-    const hidden = [...new Set(left.map((title) => title.tmdbId).filter((id) => id !== null && !heldIds.has(id)))]
+    const heldIds = new Set(held.flatMap((title) => title.tmdbIds))
+    const hidden = [...new Set(left.flatMap((title) => title.tmdbIds).filter((id) => !heldIds.has(id)))]
     // A library id belongs to one document, so there is no "any document in
     // scope" to weigh. Every title out of scope is listed, with or without a
     // TMDB id: an item added before its title got one is still keyed on this.
     const hiddenMediaIds = left.flatMap((title) => (title.mediaId ? [title.mediaId] : []))
-    return { held, hidden: hidden as number[], hiddenMediaIds }
+    return { held, hidden, hiddenMediaIds }
   }
   const movieSide = classify(movies, rule.movie)
   const showSide = classify(shows, rule.show)
