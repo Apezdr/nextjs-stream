@@ -61,21 +61,13 @@ function assertUnique(candidate, self) {
 
 const mockWatchlist = {
   createIndex: async () => 'index',
-  find: (query) => {
-    const found = mockItems.filter((doc) => matches(doc, query))
-    const cursor = {
-      sort: (order) => {
-        const [field, direction] = Object.entries(order)[0]
-        found.sort((a, b) => direction * (a[field] - b[field]))
-        return cursor
-      },
-      toArray: async () => found,
-    }
-    return cursor
-  },
+  find: (query) => ({ toArray: async () => mockItems.filter((doc) => matches(doc, query)) }),
   findOne: async (query) => mockItems.find((doc) => matches(doc, query)) ?? null,
   countDocuments: async (query) => mockItems.filter((doc) => matches(doc, query)).length,
-  aggregate: (pipeline) => ({ toArray: async () => mockItems.filter((doc) => matches(doc, pipeline[0].$match)) }),
+  // Every list here is in the order its items were added, newest first
+  aggregate: (pipeline) => ({
+    toArray: async () => mockItems.filter((doc) => matches(doc, pipeline[0].$match)).sort((a, b) => b.dateAdded - a.dateAdded),
+  }),
   deleteOne: async (query) => {
     const index = mockItems.findIndex((doc) => matches(doc, query))
     if (index >= 0) mockItems.splice(index, 1)
@@ -494,9 +486,9 @@ describe('a show TMDB lists as a series per season', () => {
   it('is on the list when that series is, so it is not added twice and a toggle takes it off', async () => {
     mockLibrary.shows = [dread()]
     const item = storedSeries()
-    const asShow = { tmdbId: 10, linkedIds: [33], libraryMediaId: DREAD, mediaType: 'tv', title: 'The Dread', playlistId: PLAYLIST_ID, access: FULL_LIBRARY }
+    const asShow = { tmdbId: 10, libraryMediaId: DREAD, mediaType: 'tv', title: 'The Dread', playlistId: PLAYLIST_ID, access: FULL_LIBRARY }
 
-    expect(await checkWatchlistStatus(null, 10, PLAYLIST_ID, 'tv', DREAD, [33])).toMatchObject({ id: item._id.toString() })
+    expect(await checkWatchlistStatus(null, 10, PLAYLIST_ID, 'tv', DREAD)).toMatchObject({ id: item._id.toString() })
     await expect(addToWatchlist(asShow)).rejects.toThrow('Item already exists in this playlist')
     expect(mockItems).toHaveLength(1)
     expect(await toggleWatchlist(asShow)).toMatchObject({ action: 'removed', success: true })
@@ -507,7 +499,7 @@ describe('a show TMDB lists as a series per season', () => {
     mockLibrary.shows = [dread()]
     storedSeries()
     const own = stored({ mediaType: 'tv', tmdbId: 10, title: 'The Dread' })
-    expect(await checkWatchlistStatus(null, 10, PLAYLIST_ID, 'tv', DREAD, [33])).toMatchObject({ id: own._id.toString() })
+    expect(await checkWatchlistStatus(null, 10, PLAYLIST_ID, 'tv', DREAD)).toMatchObject({ id: own._id.toString() })
   })
 
   it('a title with the id for its own is that title, not the show with a season of it', async () => {

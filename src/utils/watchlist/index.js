@@ -83,8 +83,7 @@ export async function toggleWatchlist(item) {
       item.tmdbId,
       item.playlistId,
       item.mediaType,
-      item.libraryMediaId,
-      item.linkedIds
+      item.libraryMediaId
     )
 
     if (existingItem) {

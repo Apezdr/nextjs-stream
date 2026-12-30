@@ -9,6 +9,10 @@
  *
  * Everything that matches a TMDB id to a library title goes by this, so that a
  * search, a saved watchlist item and an add agree on which title it is.
+ *
+ * Changing what an id means changes people's saved lists. Add the case to
+ * __tests__/utils/watchlistLibraryChanges.test.js, and compare every list before
+ * and after the change with scripts/checkWatchlists.mongosh.js.
  */
 
 const OWN_ID = 'metadata.id'

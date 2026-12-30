@@ -3,6 +3,7 @@ import 'server-only'
 import clientPromise from '@src/lib/mongodb'
 import { TMDB_ID_FIELDS, titlesByTmdbId } from '@src/utils/media/tmdbIds'
 import { libraryShowFilter } from '@src/utils/mediaVisibility'
+import { watchlistOrderStages } from './listOrder.js'
 
 /**
  * A library show can go by several TMDB ids: its own, and those of the series
@@ -11,9 +12,15 @@ import { libraryShowFilter } from '@src/utils/mediaVisibility'
  * two cards with the same id. The phone app keys its list on that id and draws
  * nothing where the first of the two belongs.
  *
- * So a playlist shows such a show once, as the item added last. The others stay
- * stored, because which series a season is linked to is a setting that can
- * change back, and each is then a title of its own again.
+ * So a playlist shows such a show once, where the first of its items stands in
+ * the playlist's order. The others stay stored, because which series a season is
+ * linked to is a setting that can change back, and each is then a title of its
+ * own again.
+ *
+ * Whatever reads, counts, finds, adds, moves or removes items asks here which of
+ * them are one show. __tests__/utils/watchlistLibraryChanges.test.js runs every
+ * way a list is read against every way the library can change under it: a new
+ * way for two ids to mean one title belongs in both.
  */
 
 const TTL_MS = 30_000
@@ -58,19 +65,43 @@ export function combinedShows(access) {
   return value
 }
 
-/** Matches an item saved as any of these ids, stored as a number or, in some older items, as a string. */
-export function savedAsAnyOf(tmdbIds) {
-  return { mediaType: 'tv', tmdbId: { $in: [...tmdbIds, ...tmdbIds.map(String)] } }
+// An item saved as any of these ids, stored as a number or, in some older items, as a string
+const savedAsAnyOf = (tmdbIds) => ({ mediaType: 'tv', tmdbId: { $in: [...tmdbIds, ...tmdbIds.map(String)] } })
+
+/**
+ * Matches a title's items saved under another TMDB id of the same show. Null
+ * for a title that has no other.
+ * @param {{ mediaType?: string, tmdbId?: number|string|null }} title
+ * @param {import('@src/lib/roles/libraryScope').LibraryAccess} access
+ */
+export async function savedAsSameShow({ mediaType, tmdbId }, access) {
+  if (mediaType !== 'tv' || tmdbId == null) return null
+  const ids = (await combinedShows(access)).find((show) => show.includes(Number(tmdbId)))
+  return ids ? savedAsAnyOf(ids.filter((id) => id !== Number(tmdbId))) : null
 }
 
 /**
- * The items that repeat a show another item of the same playlist already
- * stands for: all but the one added last.
- * @param {Array<{ _id: any, playlistId: any, tmdbId?: number|string|null }>} items - TV items, newest first
- * @param {number[][]} shows - combinedShows()
- * @returns {any[]} Their _ids
+ * The items matching `filter` that repeat a show an earlier item of the same
+ * playlist stands for. No read at all while no show goes by more than one id.
+ * @param {import('mongodb').Collection} collection - Watchlist
+ * @param {Object} filter - One playlist's items, or several playlists'
+ * @param {import('@src/lib/roles/libraryScope').LibraryAccess} access
+ * @param {{ stages: Object[], collation: Object|null }} [order] - The playlist's order (listOrder.js), which decides
+ *   which item is the show's card. A count comes out the same in any
+ * @returns {Promise<any[]>} Their _ids
  */
-export function repeatedShowItems(items, shows) {
+export async function repeatedShowItems(collection, filter, access, order = watchlistOrderStages({ sortBy: 'dateAdded', sortOrder: 'desc' })) {
+  if (filter.mediaType === 'movie') return []
+  const shows = await combinedShows(access)
+  if (shows.length === 0) return []
+
+  const items = await collection
+    .aggregate(
+      [{ $match: { ...filter, ...savedAsAnyOf(shows.flat()) } }, ...order.stages, { $project: { playlistId: 1, tmdbId: 1 } }],
+      order.collation ? { collation: order.collation } : {}
+    )
+    .toArray()
+
   const showOf = new Map(shows.flatMap((ids, show) => ids.map((tmdbId) => [tmdbId, show])))
   const shown = new Set()
   const repeats = []

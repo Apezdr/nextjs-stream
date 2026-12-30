@@ -163,7 +163,7 @@ describe('a series that is a season of a library show', () => {
   const SHOW_DOC = '64b0c0de0000000000bb0002'
   const DREAD = 'mid:00000000000000dd'
   beforeEach(() => mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: 10, linkedIds: [22, 33], libraryMediaId: DREAD }))
-  const kept = { tmdbId: 10, linkedIds: [22, 33], libraryMediaId: DREAD, mediaType: 'tv' }
+  const kept = { tmdbId: 10, libraryMediaId: DREAD, mediaType: 'tv' }
 
   it('is added, and toggled, as that show', async () => {
     await post('action=add', { mediaType: 'tv', title: 'The Dread', mediaId: SHOW_DOC, tmdbId: 33 })
@@ -175,7 +175,7 @@ describe('a series that is a season of a library show', () => {
 
   it('is looked for as that show, whichever of its ids is sent', async () => {
     for (const id of [10, 33]) await get(`action=status&mediaId=${SHOW_DOC}&tmdbId=${id}&mediaType=tv`)
-    const asked = [SHOW_DOC, 10, null, 'tv', DREAD, [22, 33]]
+    const asked = [SHOW_DOC, 10, null, 'tv', DREAD]
     expect(mockCheckWatchlistStatus.mock.calls).toEqual([asked, asked])
   })
 
@@ -184,7 +184,6 @@ describe('a series that is a season of a library show', () => {
     const [added] = mockAddToWatchlist.mock.calls[0]
     expect(added.tmdbId).toBe(44)
     expect(added.libraryMediaId).toBeUndefined()
-    expect(added.linkedIds).toBeUndefined()
   })
 })
 
@@ -200,7 +199,7 @@ describe('status and remove', () => {
     const response = await get(`action=status&mediaId=${SINTEL_DOC}&mediaType=movie`)
 
     expect(await response.json()).toMatchObject({ inWatchlist: true, item })
-    expect(mockCheckWatchlistStatus).toHaveBeenCalledWith(SINTEL_DOC, undefined, null, 'movie', SINTEL, undefined)
+    expect(mockCheckWatchlistStatus).toHaveBeenCalledWith(SINTEL_DOC, undefined, null, 'movie', SINTEL)
   })
 
   it('the literal "tmdbId=undefined" older web builds send is not a TMDB id', async () => {
@@ -208,7 +207,7 @@ describe('status and remove', () => {
 
     await get(`action=status&mediaId=${SINTEL_DOC}&tmdbId=undefined&mediaType=movie`)
 
-    expect(mockCheckWatchlistStatus).toHaveBeenCalledWith(SINTEL_DOC, undefined, null, 'movie', SINTEL, undefined)
+    expect(mockCheckWatchlistStatus).toHaveBeenCalledWith(SINTEL_DOC, undefined, null, 'movie', SINTEL)
   })
 
   it('a title with a TMDB id is looked for once, its library id alongside: its item may predate the TMDB id', async () => {
@@ -219,7 +218,7 @@ describe('status and remove', () => {
 
     expect(await response.json()).toMatchObject({ inWatchlist: true })
     expect(mockCheckWatchlistStatus).toHaveBeenCalledTimes(1)
-    expect(mockCheckWatchlistStatus).toHaveBeenCalledWith(SINTEL_DOC, SINTEL_TMDB_ID, null, 'movie', SINTEL, [])
+    expect(mockCheckWatchlistStatus).toHaveBeenCalledWith(SINTEL_DOC, SINTEL_TMDB_ID, null, 'movie', SINTEL)
   })
 
   it('a title named by TMDB id alone costs no library read', async () => {
@@ -237,7 +236,7 @@ describe('status and remove', () => {
 
     // By the TMDB id it came with
     await get(`action=status&mediaId=${SINTEL_DOC}&tmdbId=920&mediaType=movie`)
-    expect(mockCheckWatchlistStatus).toHaveBeenLastCalledWith(SINTEL_DOC, 920, null, 'movie', undefined, undefined)
+    expect(mockCheckWatchlistStatus).toHaveBeenLastCalledWith(SINTEL_DOC, 920, null, 'movie', undefined)
 
     // Or, with none, as an item that recorded that mediaId when it was added
     const response = await get(`action=status&mediaId=${SINTEL_DOC}&mediaType=movie`)

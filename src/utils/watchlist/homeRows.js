@@ -15,7 +15,9 @@
 import { ObjectId } from 'mongodb'
 import clientPromise from '@src/lib/mongodb'
 import { userQueries } from '@src/lib/userQueries'
+import { FULL_LIBRARY } from '@src/lib/roles/libraryScope'
 import { isAdminUser } from '@src/lib/roles/rules'
+import { repeatedShowItems } from './combinedShows.js'
 import { ensurePlaylistVisibilityIndexes } from './playlistVisibilityIndexes.js'
 
 export const MAX_HOME_ROWS = 50
@@ -116,8 +118,11 @@ async function nameMap(userIds) {
 
 async function itemCounts(watchlist, playlistIds) {
   if (playlistIds.length === 0) return new Map()
+  const filter = { playlistId: { $in: playlistIds } }
+  // A combined show counts once, as its playlist shows it
+  const repeats = await repeatedShowItems(watchlist, filter, FULL_LIBRARY)
   const counts = await watchlist
-    .aggregate([{ $match: { playlistId: { $in: playlistIds } } }, { $group: { _id: '$playlistId', count: { $sum: 1 } } }])
+    .aggregate([{ $match: { ...filter, ...(repeats.length > 0 ? { _id: { $nin: repeats } } : {}) } }, { $group: { _id: '$playlistId', count: { $sum: 1 } } }])
     .toArray()
   return new Map(counts.map((entry) => [String(entry._id), entry.count]))
 }
