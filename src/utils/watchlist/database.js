@@ -6,7 +6,8 @@ import { ObjectId } from 'mongodb'
 import { mediaLinkKey } from '@src/utils/media/urlParser'
 import { TMDB_ID_FIELDS, linkedTmdbIds, titlesByTmdbId, tmdbIdFilter } from '@src/utils/media/tmdbIds'
 import { batchResolveMedia } from './mediaResolver.js'
-import { repeatedShowItems, savedAsSameShow } from './combinedShows.js'
+import { forgetCombinedShows, repeatedShowItems, savedAsSameShow } from './combinedShows.js'
+import { reportRepeatedCards } from './repeatedCardNotifier.js'
 import { isLibraryMediaId, titleKey } from './playlistMerge.js'
 import { LIBRARY_MISSING_TITLE, asResolvedMedia, untitledLabel } from './tmdbMissing.js'
 import {
@@ -491,7 +492,7 @@ async function promoteResolvedItems(collection, items, resolvedMedia) {
   }
 }
 
-export const getUserWatchlist = cache(async function getUserWatchlist({
+async function readUserWatchlist({
   access,
   page = 0,
   limit = 20,
@@ -750,6 +751,23 @@ export const getUserWatchlist = cache(async function getUserWatchlist({
     console.error('Error fetching user watchlist:', error)
     throw new Error('Failed to fetch watchlist')
   }
+}
+
+/** Whether two of the items are the same library title. */
+function holdsATitleTwice(items) {
+  const titles = items.map((item) => item.currentMediaId).filter(Boolean)
+  return new Set(titles).size < titles.length
+}
+
+export const getUserWatchlist = cache(async function getUserWatchlist(options) {
+  const items = await readUserWatchlist(options)
+  if (options.countOnly || !holdsATitleTwice(items)) return items
+
+  // Two items turned out to be one title: its shows were combined a moment ago,
+  // or it has just been given a TMDB id and the read above moved its item to
+  // that. Either way the answer is out of date, and a second read has it right.
+  forgetCombinedShows()
+  return readUserWatchlist(options)
 })
 
 /**
@@ -2998,22 +3016,25 @@ export async function getMinimalCardDataForPlaylist(watchlistItems, playlist = n
     }
 
     // Clients key a list on these ids: two alike and one card is lost, or an
-    // empty place is left where it belongs. The readers above keep that from
-    // happening for every way known; if another turns up, the list stays whole
-    // and the log says so.
-    const shownIds = new Set()
-    const repeated = []
+    // empty place is left where it belongs. getUserWatchlist keeps that from
+    // happening for every way known. Should another turn up it is a fault in
+    // this code: the list stays whole, the log says so, and the admins are told
+    // when it lasts.
+    const shownById = new Map()
+    const repeats = []
     results = results.filter((card) => {
-      const isRepeat = shownIds.has(card.id)
-      if (isRepeat) repeated.push(card.watchlistId)
-      shownIds.add(card.id)
-      return !isRepeat
+      const shown = shownById.get(card.id)
+      if (shown) repeats.push({ title: card.title, shownItemId: shown.watchlistId, leftOutItemId: card.watchlistId })
+      else shownById.set(card.id, card)
+      return !shown
     })
-    if (repeated.length > 0) {
+    if (repeats.length > 0) {
+      const playlistId = String(playlist?.id ?? watchlistItems[0].playlistId)
       log.error(
-        { playlistId: String(playlist?.id ?? watchlistItems[0].playlistId), watchlistItemIds: repeated },
+        { playlistId, watchlistItemIds: repeats.map((repeat) => repeat.leftOutItemId) },
         'Two items of a playlist became the same card; the second was left out'
       )
+      reportRepeatedCards(playlistId, repeats)
     }
 
     if (process.env.DEBUG === 'true') {

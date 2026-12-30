@@ -3,6 +3,7 @@ import 'server-only'
 import clientPromise from '@src/lib/mongodb'
 import { TMDB_ID_FIELDS, titlesByTmdbId } from '@src/utils/media/tmdbIds'
 import { libraryShowFilter } from '@src/utils/mediaVisibility'
+import { REVISION, stamp } from '@src/utils/changes/revisions'
 import { watchlistOrderStages } from './listOrder.js'
 
 /**
@@ -23,8 +24,10 @@ import { watchlistOrderStages } from './listOrder.js'
  * way for two ids to mean one title belongs in both.
  */
 
+// Kept until the library is said to have changed (changes/revisions.js), and
+// never longer than this: a sync's writes come a moment before it says so
 const TTL_MS = 30_000
-// Library access id -> { at, value }, where value is a promise of the id groups
+// Library access id -> { at, library, value }, where value is a promise of the id groups
 const cached = new Map()
 const MAX_CACHED = 64
 
@@ -52,17 +55,23 @@ async function readCombinedShows(access) {
  */
 export function combinedShows(access) {
   const held = cached.get(access.id)
-  if (held && Date.now() - held.at < TTL_MS) return held.value
+  const library = stamp(REVISION.LIBRARY)
+  if (held && held.library === library && Date.now() - held.at < TTL_MS) return held.value
 
   const value = readCombinedShows(access)
   cached.delete(access.id)
-  cached.set(access.id, { at: Date.now(), value })
+  cached.set(access.id, { at: Date.now(), library, value })
   if (cached.size > MAX_CACHED) cached.delete(cached.keys().next().value)
   // A failed read is not an answer: the next caller asks again
   value.catch(() => {
     if (cached.get(access.id)?.value === value) cached.delete(access.id)
   })
   return value
+}
+
+/** Has the next caller ask the library again: a read found the kept answer out of date. */
+export function forgetCombinedShows() {
+  cached.clear()
 }
 
 // An item saved as any of these ids, stored as a number or, in some older items, as a string
