@@ -18,6 +18,7 @@ jest.mock('@src/lib/logger', () => ({
 
 import { chooseMovieClip, episodeClipBaseURL, leaveClipsToProcessor } from '@src/utils/jit/clipSource'
 import { _resetHealthCacheForTests, invalidateTranscoderHealthCache } from '@src/utils/jit/health'
+import { getServer } from '@src/utils/config'
 
 const ORIGIN = 'https://transcoder.example.com'
 const JIT = `${ORIGIN}/stream/a2V5/master.m3u8`
@@ -359,6 +360,13 @@ describe('the address a client cuts an episode clip from', () => {
       ['no number', { episodeNumber: undefined }],
     ])('is not there for an episode with %s', async (_, overrides) => {
       expect(await addressOf(episode({ jitUrl: null, ...overrides }))).toBeNull()
+    })
+
+    it('is not there for an episode of a server that is no longer configured, which fails nothing else', async () => {
+      getServer.mockImplementationOnce((id) => {
+        throw new Error(`No server found with ID: ${id}`)
+      })
+      expect(await addressOf(episode({ jitUrl: null, videoSource: 'gone' }))).toBeNull()
     })
   })
 })
