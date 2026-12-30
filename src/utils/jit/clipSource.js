@@ -193,7 +193,12 @@ export async function episodeClipBaseURL(episode, { showTitle, healthWithinMs })
   if (fromTranscoder) return fromTranscoder
 
   if (!episode?.videoURL || !(await getCachedJitServeSettings())?.episodeClipsFromProcessor) return null
-  const address = processorClipAddress(episode, 'tv', showTitle)
+  let address
+  try {
+    address = processorClipAddress(episode, 'tv', showTitle)
+  } catch {
+    return null // its server is no longer configured: no preview, and the list it is in goes out
+  }
   // The processor has no priorities. The query is there so that both addresses
   // have one, and a client that adds `&start=` is right about either.
   return address && `${address}/clip.mp4?priority=low`

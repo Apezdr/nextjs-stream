@@ -12,6 +12,7 @@ import { findOwnLiveSessions, watchingNowFor } from '@src/utils/playbackPresence
 import { sessionsOnTitle } from '@src/utils/playbackPresence/rules'
 import { episodeClipBaseURL } from '@src/utils/jit/clipSource'
 import { applyJitPreference } from '@src/utils/jit/preference'
+import { getCachedJitServeSettings } from '@src/utils/jit/serveSettings'
 import { limitResponseCast } from '@src/utils/media/responseCast'
 
 // IDENTITY HIERARCHY — three layers, each with one job; never invent a fourth:
@@ -227,7 +228,10 @@ export async function GET(req) {
 
                   // The address the app cuts an episode's preview from. Asked
                   // apart from the choice above, which can keep an episode on
-                  // its file for reasons that say nothing about a clip.
+                  // its file for reasons that say nothing about a clip. The
+                  // settings first, so that the episodes find them in the cache
+                  // and don't each read them.
+                  await getCachedJitServeSettings()
                   await Promise.all(
                     seasonWithEpisodes.episodes.map(async (ep) => {
                       ep.clipBaseURL = await episodeClipBaseURL(ep, { showTitle, healthWithinMs: CLIP_TRANSCODER_WAIT_MS })
