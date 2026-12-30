@@ -14,6 +14,13 @@ import { getCurrentSyncRunId } from '../../run/runState'
 // @ts-ignore — dependency-light JS module with no .d.ts
 import { visibleEpisodeFilter } from '@src/utils/mediaVisibility'
 
+/**
+ * Episode documents taken out of the library because their number stands for
+ * another episode now: `{ _id: <mediaId>, episode, at }`, kept this long.
+ */
+const EPISODES_SET_ASIDE = 'EpisodesSetAside'
+const SET_ASIDE_TTL_SECONDS = 7 * 24 * 60 * 60
+
 export class EpisodeRepository extends BaseRepository<EpisodeEntity> {
   constructor(client: MongoClient) {
     super(client, 'FlatEpisodes')
@@ -157,6 +164,68 @@ export class EpisodeRepository extends BaseRepository<EpisodeEntity> {
       return await this.collection.find(filter).sort({ episodeNumber: 1 }).toArray()
     } catch (error) {
       throw new DatabaseError(`Failed to find episodes for ${showTitle} S${seasonNumber}: ${error}`)
+    }
+  }
+
+  /** The documents set aside (setAside), which are in no list. */
+  private get aside() {
+    return this.client.db('Media').collection<{ _id: string; episode: EpisodeEntity; at: Date }>(EPISODES_SET_ASIDE)
+  }
+
+  /**
+   * The documents that have any of these durable ids, the longest in the
+   * library first, and last those set aside.
+   */
+  async findByMediaIds(mediaIds: string[]): Promise<EpisodeEntity[]> {
+    if (mediaIds.length === 0) return []
+    try {
+      const inLibrary = await this.collection
+        .find({ mediaId: { $in: mediaIds } } as any)
+        .sort({ initialDiscoveryDate: 1 })
+        .toArray()
+      // Read second: a document is set aside before it leaves the library
+      const aside = await this.aside.find({ _id: { $in: mediaIds } }).toArray()
+      return [...inLibrary, ...aside.map(({ episode }) => episode)] as EpisodeEntity[]
+    } catch (error) {
+      throw new DatabaseError(`Failed to find episodes by media id: ${error}`)
+    }
+  }
+
+  /**
+   * Take documents out of the library whose numbers stand for other episodes
+   * now. They are kept aside by `mediaId` for a while: the place their own
+   * episode went to is gone over at another moment, and after a failure in
+   * another run (findByMediaIds). One whose episode has a document elsewhere
+   * already is not needed.
+   */
+  async setAside(episodes: EpisodeEntity[]): Promise<void> {
+    if (episodes.length === 0) return
+    const at = new Date()
+    const ids = episodes.map((episode) => (episode as any)._id)
+    try {
+      const elsewhere = await this.collection
+        .find({ mediaId: { $in: episodes.map((episode) => episode.mediaId) }, _id: { $nin: ids } } as any, { projection: { mediaId: 1 } })
+        .toArray()
+      const placed = new Set(elsewhere.map((episode) => episode.mediaId))
+      const homeless = episodes.filter((episode) => !placed.has(episode.mediaId))
+      if (homeless.length > 0) {
+        await this.aside.createIndex({ at: 1 }, { name: 'at_ttl', expireAfterSeconds: SET_ASIDE_TTL_SECONDS })
+        await this.aside.bulkWrite(homeless.map((episode) => ({
+          updateOne: { filter: { _id: episode.mediaId as string }, update: { $set: { episode, at } }, upsert: true },
+        })))
+      }
+      await this.collection.deleteMany({ _id: { $in: ids } } as any)
+    } catch (error) {
+      throw new DatabaseError(`Failed to set episodes aside: ${error}`)
+    }
+  }
+
+  /** Forget documents set aside, once their episodes have a place again. */
+  async dropSetAside(mediaIds: string[]): Promise<void> {
+    try {
+      await this.aside.deleteMany({ _id: { $in: mediaIds } })
+    } catch (error) {
+      throw new DatabaseError(`Failed to drop episodes set aside: ${error}`)
     }
   }
 

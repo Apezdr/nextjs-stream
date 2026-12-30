@@ -107,6 +107,7 @@ export function buildWatchHistoryObject(item, watchData) {
   }
   const playbackTime = Number.isFinite(watchData.playbackTime) ? watchData.playbackTime : 0
   const { progressPercent, completed } = computeWatchProgress(playbackTime, durationMs)
+  const isEpisode = Boolean(item?.showId) && Number.isInteger(item.episodeNumber)
   return {
     playbackTime,
     lastWatched: watchData.lastWatched ?? watchData.lastUpdated ?? null,
@@ -119,11 +120,13 @@ export function buildWatchHistoryObject(item, watchData) {
       : isDurableMediaId(item?.mediaId)
         ? item.mediaId
         : null,
-    // TV grouping, when the row carries it
+    // TV grouping, when the row carries it. The row says where the episode was
+    // when it was watched; the episode itself says where it is now (its season
+    // may have joined another show since).
     ...(watchData.showId && {
-      showId: watchData.showId,
-      seasonNumber: watchData.seasonNumber,
-      episodeNumber: watchData.episodeNumber,
+      showId: isEpisode ? String(item.showId) : watchData.showId,
+      seasonNumber: isEpisode ? item.seasonNumber : watchData.seasonNumber,
+      episodeNumber: isEpisode ? item.episodeNumber : watchData.episodeNumber,
     }),
   }
 }

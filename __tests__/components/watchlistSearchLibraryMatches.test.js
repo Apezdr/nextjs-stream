@@ -45,7 +45,7 @@ describe('fetchLibraryMatches', () => {
 })
 
 describe('splitTmdbResults', () => {
-  const libraryMatches = new Map([[titleKey('movie', 603), { id: 'm1', title: 'The Matrix', posterURL: 'https://files.example/matrix.jpg' }]])
+  const libraryMatches = new Map([[titleKey('movie', 603), { id: 'm1', libraryTmdbId: 603, title: 'The Matrix', posterURL: 'https://files.example/matrix.jpg' }]])
 
   it('lists a library title as library media and the rest as TMDB-only', () => {
     const shownKeys = new Set()
@@ -85,6 +85,23 @@ describe('splitTmdbResults', () => {
 
     expect(internal).toEqual([])
     expect(external.map((item) => item.id)).toEqual([605])
+  })
+
+  it('offers a show TMDB lists as a series per season once, by its own TMDB id', () => {
+    const dread = { id: 's1', libraryTmdbId: 10, title: 'The Dread', posterURL: null }
+    const split = (options) => splitTmdbResults({
+      tmdbResults: [show(33, 'The Dread: Salt and Ash'), show(22, 'The Dread: Low Water'), show(44, 'Dreadful')],
+      libraryMatches: new Map([[titleKey('tv', 33), dread], [titleKey('tv', 22), dread]]),
+      keep: () => true,
+      shownKeys: new Set(),
+      ...options,
+    })
+
+    expect(split().internal).toMatchObject([{ id: 10, title: 'The Dread', internalMediaId: 's1' }])
+    expect(split().external.map((item) => item.id)).toEqual([44])
+    // Already found by the library search, or already in the playlist
+    expect(split({ shownKeys: new Set([titleKey('tv', 10)]) }).internal).toEqual([])
+    expect(split({ keep: notInPlaylist([{ tmdbId: 10, mediaType: 'tv', title: 'x' }]) }).internal).toEqual([])
   })
 
   it('leaves out titles the playlist holds', () => {

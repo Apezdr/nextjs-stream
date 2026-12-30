@@ -2,6 +2,8 @@ import { cacheLife, cacheTag } from 'next/cache'
 import { getFlatRequestedMedia } from '@src/utils/flatDatabaseUtils'
 import { applyJitPreference } from '@src/utils/jit/preference'
 import { shouldRedirect, buildRedirectUrl, logRedirect } from '@src/utils/media/redirectHandler'
+import { buildMediaUrl } from '@src/utils/media/urlParser'
+import { findSeasonFromFolder } from '@src/utils/media/movedSeason'
 import { libraryAccessById } from '@src/lib/roles/libraryAccess'
 
 /**
@@ -31,6 +33,29 @@ import {
   episodeDetailsTag,
   MEDIA_CACHE_TAGS,
 } from './mediaPagesTags'
+
+/**
+ * An old link to a season that is listed with another show now: the same season
+ * (and episode) there. Null when there is none the viewer may see.
+ */
+async function fetchMovedSeason({ mediaTitle, mediaSeason, mediaEpisode, isPlayerPage }, access) {
+  const place = await findSeasonFromFolder(mediaTitle, mediaSeason)
+  if (!place) return null
+  const media = await getFlatRequestedMedia({ access, type: 'tv', id: String(place.showId) })
+  if (!media) return null
+  // The page it leads to has to be there, or the two would send each other back and forth
+  const season = await getFlatRequestedMedia({ access, type: 'tv', title: media.originalTitle, season: String(place.seasonNumber) })
+  if (!season) return null
+  const redirectUrl = buildMediaUrl({
+    mediaType: 'tv',
+    mediaTitle: media.originalTitle,
+    mediaSeason: String(place.seasonNumber),
+    mediaEpisode,
+    includePlay: isPlayerPage,
+  })
+  logRedirect(mediaTitle, media.originalTitle, redirectUrl, 'movedSeason')
+  return { media, redirectUrl, notFoundType: null }
+}
 
 /**
  * Cached media fetching with redirect handling
@@ -100,7 +125,8 @@ export async function getCachedMediaWithRedirect(parsedParams, scopeId) {
     })
     
     if (!baseShow) {
-      return {
+      const moved = await fetchMovedSeason(parsedParams, access)
+      return moved ?? {
         media: null,
         redirectUrl: null,
         notFoundType: 'show',
@@ -141,7 +167,8 @@ export async function getCachedMediaWithRedirect(parsedParams, scopeId) {
           notFoundType = seasonOnly ? 'episode' : 'season'
         }
         
-        return {
+        const moved = notFoundType === 'season' ? await fetchMovedSeason(parsedParams, access) : null
+        return moved ?? {
           media: null,
           redirectUrl: null,
           notFoundType,

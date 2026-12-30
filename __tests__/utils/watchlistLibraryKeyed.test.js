@@ -64,7 +64,10 @@ const mockWatchlist = {
   find: (query) => ({ toArray: async () => mockItems.filter((doc) => matches(doc, query)) }),
   findOne: async (query) => mockItems.find((doc) => matches(doc, query)) ?? null,
   countDocuments: async (query) => mockItems.filter((doc) => matches(doc, query)).length,
-  aggregate: (pipeline) => ({ toArray: async () => mockItems.filter((doc) => matches(doc, pipeline[0].$match)) }),
+  // Every list here is in the order its items were added, newest first
+  aggregate: (pipeline) => ({
+    toArray: async () => mockItems.filter((doc) => matches(doc, pipeline[0].$match)).sort((a, b) => b.dateAdded - a.dateAdded),
+  }),
   deleteOne: async (query) => {
     const index = mockItems.findIndex((doc) => matches(doc, query))
     if (index >= 0) mockItems.splice(index, 1)
@@ -98,15 +101,11 @@ const mockWatchlist = {
   },
 }
 
-// The library is asked for titles by TMDB id, by library id, or either
-const asked = (document, condition) =>
-  condition.$or
-    ? condition.$or.some((arm) => asked(document, arm))
-    : condition['metadata.id']
-      ? condition['metadata.id'].$in.includes(document.metadata?.id)
-      : condition.mediaId.$in.includes(document.mediaId)
+// The library is asked for titles by TMDB id, by library id, or either, each
+// ANDed with what the viewer may see; or, with no such clause, for all of those
+const { matches: mockInLibrary } = require('../helpers/memoryMongo')
 const libraryCollection = (documents) => ({
-  find: (query) => ({ toArray: async () => documents().filter((document) => asked(document, query.$and[0])) }),
+  find: (query) => ({ toArray: async () => documents().filter((document) => mockInLibrary(document, query.$and?.[0] ?? {})) }),
 })
 const mockCollections = {
   Watchlist: mockWatchlist,
@@ -123,7 +122,7 @@ jest.mock('@src/lib/mongodb', () => ({
 jest.mock('@src/lib/cachedAuth.js', () => ({
   getSession: jest.fn(async () => ({ user: { id: '64b7f0c2a1b2c3d4e5f60718' } })),
 }))
-jest.mock('@src/lib/userQueries', () => ({ userQueries: {} }))
+jest.mock('@src/lib/userQueries', () => ({ userQueries: { find: async () => [] } }))
 const mockFetchTmdb = jest.fn()
 jest.mock('@src/utils/tmdb/backendClient', () => ({
   fetchTmdbFromBackend: (...args) => mockFetchTmdb(...args),
@@ -131,9 +130,12 @@ jest.mock('@src/utils/tmdb/backendClient', () => ({
 
 const {
   addToWatchlist,
+  bulkRemoveFromWatchlist,
   checkWatchlistStatus,
   getMinimalCardDataForPlaylist,
+  getPlaylistById,
   getUserWatchlist,
+  removeFromWatchlist,
 } = require('@src/utils/watchlist/database')
 const { formatWatchlistItem, toggleWatchlist } = require('@src/utils/watchlist')
 const { FULL_LIBRARY } = require('@src/lib/roles/libraryScope')
@@ -173,7 +175,11 @@ const add = (fields) =>
 const list = (options = {}) =>
   getUserWatchlist({ access: FULL_LIBRARY, playlistId: PLAYLIST_ID, userId: USER_ID, ...options })
 
+// Which shows go by several ids is kept for half a minute; each test has its own library
+let mockNow = Date.now()
 beforeEach(() => {
+  mockNow += 60_000
+  jest.spyOn(Date, 'now').mockImplementation(() => mockNow)
   mockItems.length = 0
   mockLibrary.movies = []
   mockLibrary.shows = []
@@ -450,5 +456,123 @@ describe('when the title is later given a TMDB id', () => {
     expect(mockItems).toHaveLength(1)
     expect(mockItems[0]).toMatchObject({ tmdbId: SINTEL_TMDB_ID })
     expect(mockItems[0]).not.toHaveProperty('libraryMediaId')
+  })
+})
+
+describe('a show TMDB lists as a series per season', () => {
+  const DREAD = 'mid:00000000000000dd'
+  const dread = () => ({
+    _id: new ObjectId(), mediaId: DREAD, type: 'tvShow', title: 'The Dread', originalTitle: 'The Dread',
+    metadata: { id: 10, first_air_date: '2018-03-26', seasons: [{ season_number: 1 }, { season_number: 3, source: { tmdb_id: 33, season_number: 1 } }] },
+  })
+  // Saved as the third season's own series, before the season was linked to it
+  const storedSeries = (fields = {}) => stored({ mediaType: 'tv', tmdbId: 33, title: 'The Dread: Salt and Ash', ...fields })
+
+  it('an item saved as one of its seasons shows the library’s show, everywhere a list is read', async () => {
+    mockLibrary.shows = [dread()]
+    const item = storedSeries()
+
+    const [listed] = await list()
+    expect(listed).toMatchObject({ id: item._id.toString(), title: 'The Dread', tmdbId: 10, isInternal: true })
+    expect(await list({ internalOnly: true })).toMatchObject([{ title: 'The Dread' }])
+    expect(await list({ internalOnly: true, countOnly: true })).toBe(1)
+    const [card] = await getMinimalCardDataForPlaylist([item], null, true, { access: FULL_LIBRARY })
+    expect(card).toMatchObject({ isAvailable: true, title: 'The Dread' })
+    expect(mockFetchTmdb).not.toHaveBeenCalled()
+    // Its id is kept: the link is a setting that can change back
+    expect(mockItems[0].tmdbId).toBe(33)
+  })
+
+  it('is on the list when that series is, so it is not added twice and a toggle takes it off', async () => {
+    mockLibrary.shows = [dread()]
+    const item = storedSeries()
+    const asShow = { tmdbId: 10, libraryMediaId: DREAD, mediaType: 'tv', title: 'The Dread', playlistId: PLAYLIST_ID, access: FULL_LIBRARY }
+
+    expect(await checkWatchlistStatus(null, 10, PLAYLIST_ID, 'tv', DREAD)).toMatchObject({ id: item._id.toString() })
+    await expect(addToWatchlist(asShow)).rejects.toThrow('Item already exists in this playlist')
+    expect(mockItems).toHaveLength(1)
+    expect(await toggleWatchlist(asShow)).toMatchObject({ action: 'removed', success: true })
+    expect(mockItems).toEqual([])
+  })
+
+  it('its own item is the one found when the list holds both', async () => {
+    mockLibrary.shows = [dread()]
+    storedSeries()
+    const own = stored({ mediaType: 'tv', tmdbId: 10, title: 'The Dread' })
+    expect(await checkWatchlistStatus(null, 10, PLAYLIST_ID, 'tv', DREAD)).toMatchObject({ id: own._id.toString() })
+  })
+
+  it('a title with the id for its own is that title, not the show with a season of it', async () => {
+    mockLibrary.shows = [{ ...dread(), _id: new ObjectId(), mediaId: 'mid:33', title: 'Salt and Ash', originalTitle: 'Salt and Ash', metadata: { id: 33 } }, dread()]
+    storedSeries()
+    expect(await list()).toMatchObject([{ title: 'Salt and Ash', tmdbId: 33 }])
+  })
+
+  describe('a list that holds the show and one of its seasons’ series', () => {
+    const OTHER_PLAYLIST = '64b0c0de0000000000aa7c6d'
+    let own, series, film
+    beforeEach(() => {
+      mockLibrary.shows = [dread()]
+      film = stored({ tmdbId: 5, title: 'A Film', dateAdded: new Date('2026-10-01') })
+      own = stored({ mediaType: 'tv', tmdbId: 10, title: 'The Dread', dateAdded: new Date('2026-11-01') })
+      series = storedSeries({ dateAdded: new Date('2026-11-02') })
+      mockFetchTmdb.mockResolvedValue({ data: { id: 5, title: 'A Film' } })
+    })
+    const listedIds = async (options) => (await list(options)).map((item) => item.id)
+    const idsOf = (...items) => items.map((item) => item._id.toString())
+
+    it('shows it once, as the item added last, and counts it once', async () => {
+      expect((await listedIds()).sort()).toEqual(idsOf(film, series).sort())
+      expect(await list({ countOnly: true })).toBe(2)
+      expect(await list({ mediaType: 'tv', countOnly: true })).toBe(1)
+      expect(await list({ mediaType: 'movie', countOnly: true })).toBe(1)
+      expect(await list({ internalOnly: true, countOnly: true })).toBe(1)
+      expect(await listedIds({ internalOnly: true })).toEqual(idsOf(series))
+      expect((await getPlaylistById(PLAYLIST_ID, { user: { id: USER_ID }, access: FULL_LIBRARY })).itemCount).toBe(2)
+      // Every card has its own id: two alike left a hole in the phone app's list
+      const cards = await getMinimalCardDataForPlaylist(await list(), null, true, { access: FULL_LIBRARY })
+      expect(new Set(cards.map((card) => card.id)).size).toBe(cards.length)
+    })
+
+    it('keeps the other one stored, and shows both again once the season isn’t linked', async () => {
+      await list()
+      expect(mockItems).toHaveLength(3)
+      mockLibrary.shows = [{ ...dread(), metadata: { id: 10, seasons: [{ season_number: 1 }] } }]
+      mockNow += 60_000
+      expect(await list({ countOnly: true })).toBe(3)
+    })
+
+    it('leaves them be when the library has that series on its own, or doesn’t have the show', async () => {
+      mockLibrary.shows.push({ ...dread(), _id: new ObjectId(), mediaId: 'mid:33', title: 'Salt and Ash', metadata: { id: 33 } })
+      expect(await list({ countOnly: true })).toBe(3)
+      mockLibrary.shows = []
+      mockNow += 60_000
+      expect(await list({ countOnly: true })).toBe(3)
+    })
+
+    it('a show is on two lists as before: only a repeat within one is left out', async () => {
+      series.playlistId = new ObjectId(OTHER_PLAYLIST)
+      expect((await listedIds()).sort()).toEqual(idsOf(film, own).sort())
+      expect(await listedIds({ playlistId: OTHER_PLAYLIST })).toEqual(idsOf(series))
+    })
+
+    it('finds an older item whose id was stored as a string', async () => {
+      own.tmdbId = '10'
+      expect(await list({ countOnly: true })).toBe(2)
+    })
+
+    it.each([
+      ['its card', () => series],
+      ['the item behind it, which the show’s page finds', () => own],
+    ])('taking %s off the list takes the show off', async (_, item) => {
+      expect(await removeFromWatchlist(item()._id.toString())).toBe(true)
+      expect(mockItems).toEqual([film])
+    })
+
+    it('removing several counts the ones named, and only this list’s', async () => {
+      const elsewhere = storedSeries({ playlistId: new ObjectId(OTHER_PLAYLIST) })
+      expect(await bulkRemoveFromWatchlist(idsOf(series, film))).toBe(2)
+      expect(mockItems).toEqual([elsewhere])
+    })
   })
 })

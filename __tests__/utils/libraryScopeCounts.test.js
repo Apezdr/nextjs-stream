@@ -55,6 +55,8 @@ jest.mock('@src/lib/mongodb', () => ({
           const c = { sort: () => c, toArray: async () => mockPlaylists }
           return { find: () => c, findOne: async () => mockPlaylists[0] }
         }
+        // No show here goes by more than one TMDB id, so no playlist repeats one
+        if (name === 'FlatTVShows') return { find: () => ({ toArray: async () => [] }) }
         if (name === 'Watchlist') {
           return {
             createIndex: async () => 'index',

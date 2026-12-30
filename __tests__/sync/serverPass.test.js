@@ -230,6 +230,12 @@ function mockCollection(dbName, name) {
       }
       return cursor
     },
+    async deleteMany(filter) {
+      const kept = collection.docs.filter((d) => !matches(d, filter))
+      const deletedCount = collection.docs.length - kept.length
+      collection.docs.splice(0, collection.docs.length, ...kept)
+      return { deletedCount }
+    },
     async countDocuments(filter = {}) {
       return collection.docs.filter((d) => matches(d, filter)).length
     },
@@ -937,7 +943,8 @@ describe('the new-content notices', () => {
       const result = await runSync(oneServer({ movies: {}, tv: { [SHOW]: showPayload([1, 2, 3]) } }))
 
       expect(docs('FlatTVShows')[0]._id).not.toBe(firstShow._id)
-      expect(result.added).toEqual({ movies: 0, shows: 1, episodes: 3 })
+      // The two it had were brought over from the old show's documents
+      expect(result.added).toEqual({ movies: 0, shows: 1, episodes: 1 })
       expect(announced()).toEqual([{ job: 'notifications', movies: [], episodes: [`${SHOW} S1E3`] }])
     })
 

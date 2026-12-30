@@ -35,7 +35,10 @@ import {
 
 import { EpisodeRepository, SeasonRepository } from '../../infrastructure'
 import { buildWithResources } from '../../infrastructure/fileSystem/prefetch'
-import { episodeLeafPrefixes, parseSeasonNumber, planEpisode, type EpisodePlanLog } from './episodePlan'
+import {
+  episodeLeafPrefixes, isAnotherEpisode, ownsEpisodeField, parseSeasonNumber, planEpisode, withSeasonNumber, type EpisodePlanLog,
+} from './episodePlan'
+import { resolveMediaId } from '../../core/deliveryFacts'
 import {
   availabilityFingerprintForPrefixes,
   payloadFingerprint,
@@ -112,6 +115,10 @@ export class EpisodeSyncService {
 
       const seasonId = (parentSeason as any)?._id || null
 
+      const { movedHere, untouchable } = await this.bringMovedEpisodes(seasonFileData, existingByNumber, {
+        originalTitle: showTitle, showTitle: displayTitle, showId, seasonId, seasonNumber,
+      }, payload, { run, availability })
+
       // (The file server's per-episode hashes are no longer fetched here. The
       // episode's skip gate is built from the payload itself — see core/syncGate
       // for why — which also saves one request per season on every full pass.)
@@ -144,6 +151,10 @@ export class EpisodeSyncService {
           continue
         }
 
+        if (untouchable.has(epNum)) {
+          results.push(this.makeResult(`${label}E${epNum}`, run, SyncStatus.Skipped, [], [], { gateLeftOpen: true }))
+          continue
+        }
         const existing = existingByNumber.get(epNum) || null
 
         // Episode skip (core/syncGate): this server's pass over the episode is
@@ -179,7 +190,7 @@ export class EpisodeSyncService {
           // arrives with a later server's metadata; a season document is
           // re-created). Refresh just those, with no rebuild and no fetch.
           // (A re-created SHOW is not handled here: its episodes are looked up
-          // by the new show id above, so the old ones are not found at all.)
+          // by the new show id, so they were brought over above, without gates.)
           // A plan of its own, which does not stamp lastSynced: only the
           // parents' copies are written.
           const sameId = (a: any, b: any) => String(a ?? '') === String(b ?? '')
@@ -265,7 +276,7 @@ export class EpisodeSyncService {
         // server answered has to be retried on a run where they do, and so
         // does a blurhash that could not be fetched. A pass that changed the
         // episode drops the other servers' gates either way.
-        const documentChanged = changesDocument(existing as any, merged as any, unset)
+        const documentChanged = movedHere.has(epNum) || changesDocument(existing as any, merged as any, unset)
         const gateToStamp = episodePlan.gate === 'stamp' ? episodeGate : null
         const storedGates = ((existing as any)?.syncGates ?? {}) as Record<string, string>
         const gates = nextSyncGates(storedGates, run.serverConfig.id, gateToStamp, documentChanged)
@@ -361,6 +372,31 @@ export class EpisodeSyncService {
     return allResults
   }
 
+  /**
+   * Whether a season's number stands for another season than the one stored:
+   * the documents of its episodes are another season's. Asked by the season
+   * pass, which runs before this service has put those right.
+   */
+  async isAnotherSeason(
+    showTitle: string,
+    seasonNumber: number,
+    payload: any,
+    parts: TVPassParts,
+    parentShow: TVShowEntity | null
+  ): Promise<boolean> {
+    const showId = (parentShow as any)?._id
+    if (!showId || parts.run.allEnabledServersProbed !== true) return false
+    const listed = new Map(
+      Object.entries<any>(this.extractSeasonFileData(payload, seasonNumber)?.episodes || {})
+        .map(([key, fileData]) => [this.parseEpisodeNumber(key, fileData), { key, fileData }])
+    )
+    const stored = await this.episodeRepository.findByShowAndSeason(parentShow!.title, seasonNumber, showId)
+    return stored.some((episode) => {
+      const now = listed.get(episode.episodeNumber)
+      return Boolean(now) && this.isReplaced(episode, now!.key, now!.fileData, showTitle, seasonNumber, payload, parts)
+    })
+  }
+
   // ---------------------------------------------------------------------------
   // Private helpers
   // ---------------------------------------------------------------------------
@@ -381,6 +417,125 @@ export class EpisodeSyncService {
       if (parseSeasonNumber(key) === seasonNumber) return data
     }
     return null
+  }
+
+  /**
+   * Give the episodes that came from another place in the library the document
+   * they had there.
+   *
+   * An episode's `mediaId` stays with its file. When this season has no
+   * document for an episode and another place has one with its id, the episode
+   * has moved: its show's folder was renamed, or its season is published with
+   * another show now. What only that document knows (when the episode entered
+   * the library, what an admin wrote or locked) would be lost with a new one.
+   *
+   * It is copied, not moved: post-sync cleanup removes the old document once no
+   * server lists that place and the copy is there (run/postSync), and until
+   * then a server that does still has it. The copy has no gates, so this pass
+   * goes over the episode in full.
+   *
+   * A number can also come to stand for another episode, when the season taken
+   * under it is another one now. The document it had is that other episode's
+   * (episodePlan isAnotherEpisode) and is set aside, or its locks, title and
+   * dates would pass to this one. The place its episode went to finds it there.
+   * That is only known when every server answered: the document may be the
+   * episode's of a server that is down, and is left exactly as it is until then.
+   *
+   * @param existingByNumber - This season's documents; put right here
+   * @returns `movedHere`: the numbers of the episodes that got a document from
+   *   elsewhere. `untouchable`: those this pass may write nothing for
+   */
+  private async bringMovedEpisodes(
+    seasonFileData: any,
+    existingByNumber: Map<number, EpisodeEntity>,
+    place: { originalTitle: string; showTitle: string; showId: any; seasonId: any; seasonNumber: number },
+    payload: any,
+    parts: TVPassParts
+  ): Promise<{ movedHere: Set<number>; untouchable: Set<number> }> {
+    const moved = new Set<number>()
+    const untouchable = new Set<number>()
+    const outcome = { movedHere: moved, untouchable }
+    if (!place.showId) return outcome
+
+    const missing = new Map<string, number>()
+    const replaced: EpisodeEntity[] = []
+    for (const [key, fileData] of Object.entries<any>(seasonFileData.episodes || {})) {
+      const episodeNumber = this.parseEpisodeNumber(key, fileData)
+      if (episodeNumber === null) continue
+      const stored = existingByNumber.get(episodeNumber)
+      if (stored) {
+        if (!this.isReplaced(stored, key, fileData, place.originalTitle, place.seasonNumber, payload, parts)) continue
+        if (parts.run.allEnabledServersProbed !== true) {
+          untouchable.add(episodeNumber)
+          continue
+        }
+        replaced.push(stored)
+      }
+      const mediaId = resolveMediaId(fileData?.mediaIdentity)
+      if (mediaId) missing.set(mediaId, episodeNumber)
+    }
+    if (missing.size === 0) return outcome
+
+    // Read before anything is set aside: a failed read changes nothing
+    const found = await this.episodeRepository.findByMediaIds([...missing.keys()])
+    if (replaced.length > 0) {
+      await this.episodeRepository.setAside(replaced)
+      for (const episode of replaced) existingByNumber.delete(episode.episodeNumber)
+      pinoLog.info(
+        { show: place.originalTitle, season: place.seasonNumber, episodes: replaced.length },
+        'Episode numbers stand for other episodes now; set the documents they had aside'
+      )
+    }
+
+    const ops: Parameters<EpisodeRepository['smartBulkUpsert']>[0] = []
+    for (const episode of found) {
+      const episodeNumber = missing.get(episode.mediaId as string)
+      if (episodeNumber === undefined || moved.has(episodeNumber)) continue
+      moved.add(episodeNumber)
+      const { _id, syncGates, syncRunId, seasonId: _seasonId, ...kept } = episode as any
+      const { showId, seasonNumber } = place
+      ops.push({
+        filter: { showId, seasonNumber, episodeNumber },
+        existing: null,
+        merged: {
+          ...kept,
+          originalTitle: place.originalTitle,
+          showTitle: place.showTitle,
+          showId,
+          ...(place.seasonId ? { seasonId: place.seasonId } : {}),
+          seasonNumber,
+          episodeNumber,
+          ...(kept.metadata ? { metadata: withSeasonNumber(kept.metadata, seasonNumber) } : {}),
+        },
+      })
+    }
+    if (ops.length === 0) return outcome
+
+    await this.episodeRepository.smartBulkUpsert(ops)
+    await this.episodeRepository.dropSetAside(ops.map((op) => op.merged.mediaId as string))
+    const stored = await this.episodeRepository.findByShowAndSeason(place.showTitle, place.seasonNumber, place.showId)
+    for (const episode of stored) existingByNumber.set(episode.episodeNumber, episode)
+    pinoLog.info(
+      { show: place.originalTitle, season: place.seasonNumber, episodes: moved.size },
+      'Episodes came from another place in the library with their documents'
+    )
+    return outcome
+  }
+
+  /** Whether this server has the say over an episode's file, and the document stored for its number is another episode's. */
+  private isReplaced(
+    stored: EpisodeEntity,
+    key: string,
+    fileData: any,
+    showOriginalTitle: string,
+    seasonNumber: number,
+    payload: any,
+    { run, availability }: TVPassParts
+  ): boolean {
+    return isAnotherEpisode(stored, fileData) && ownsEpisodeField(
+      episodeLeafPrefixes(showOriginalTitle, seasonNumber, key, payload, availability),
+      'videoURL', Boolean(fileData?.videoURL), showOriginalTitle, run, availability
+    )
   }
 
   /**

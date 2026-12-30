@@ -54,7 +54,7 @@ describe('toggle, as the web’s heart button sends it', () => {
   const heart = () => post(`action=toggle&mediaId=${SINTEL_DOC}`, { mediaType: 'movie', title: 'Sintel', mediaId: SINTEL_DOC })
 
   it('adds a library title with no TMDB id under its library id', async () => {
-    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, libraryMediaId: SINTEL })
+    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, linkedIds: [], libraryMediaId: SINTEL })
 
     const response = await heart()
 
@@ -67,7 +67,7 @@ describe('toggle, as the web’s heart button sends it', () => {
   })
 
   it('keys a title that has a TMDB id on it, the library id riding along for an item saved before it had one', async () => {
-    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: SINTEL_TMDB_ID, libraryMediaId: SINTEL })
+    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: SINTEL_TMDB_ID, linkedIds: [], libraryMediaId: SINTEL })
 
     expect((await heart()).status).toBe(200)
     expect(mockToggleWatchlist.mock.calls[0][0]).toMatchObject({ tmdbId: SINTEL_TMDB_ID, libraryMediaId: SINTEL })
@@ -102,7 +102,7 @@ describe('toggle, as the web’s heart button sends it', () => {
   })
 
   it('refuses, saying why, a title with neither a TMDB id nor a library id', async () => {
-    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, libraryMediaId: null })
+    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, linkedIds: [], libraryMediaId: null })
 
     const response = await heart()
 
@@ -126,7 +126,7 @@ describe('toggle, as the web’s heart button sends it', () => {
   })
 
   it('leaves the library id out when the library says the mediaId is some other title', async () => {
-    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: 603, libraryMediaId: 'mid:00000000000000aa' })
+    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: 603, linkedIds: [], libraryMediaId: 'mid:00000000000000aa' })
 
     await post(`action=toggle&mediaId=${SINTEL_DOC}&tmdbId=920`, { mediaType: 'movie', title: 'Cars', mediaId: SINTEL_DOC })
 
@@ -138,7 +138,7 @@ describe('toggle, as the web’s heart button sends it', () => {
 
 describe('add', () => {
   it('adds a library title with no TMDB id under its library id', async () => {
-    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, libraryMediaId: SINTEL })
+    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, linkedIds: [], libraryMediaId: SINTEL })
 
     const response = await post('action=add', { mediaType: 'movie', title: 'Sintel', mediaId: SINTEL_DOC, playlistId: '64b0c0de0000000000aa7c6c' })
 
@@ -149,7 +149,7 @@ describe('add', () => {
   })
 
   it('takes the library id itself as a mediaId: how the web copies such an item to another playlist', async () => {
-    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, libraryMediaId: SINTEL })
+    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, linkedIds: [], libraryMediaId: SINTEL })
 
     const response = await post('action=add', { mediaType: 'movie', title: 'Sintel', mediaId: SINTEL })
 
@@ -158,11 +158,40 @@ describe('add', () => {
   })
 })
 
+describe('a series that is a season of a library show', () => {
+  // What a search for the third season's own TMDB entry sends back
+  const SHOW_DOC = '64b0c0de0000000000bb0002'
+  const DREAD = 'mid:00000000000000dd'
+  beforeEach(() => mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: 10, linkedIds: [22, 33], libraryMediaId: DREAD }))
+  const kept = { tmdbId: 10, libraryMediaId: DREAD, mediaType: 'tv' }
+
+  it('is added, and toggled, as that show', async () => {
+    await post('action=add', { mediaType: 'tv', title: 'The Dread', mediaId: SHOW_DOC, tmdbId: 33 })
+    expect(mockAddToWatchlist.mock.calls[0][0]).toMatchObject(kept)
+
+    await post('action=toggle', { mediaType: 'tv', title: 'The Dread', mediaId: SHOW_DOC, tmdbId: 33 })
+    expect(mockToggleWatchlist.mock.calls[0][0]).toMatchObject(kept)
+  })
+
+  it('is looked for as that show, whichever of its ids is sent', async () => {
+    for (const id of [10, 33]) await get(`action=status&mediaId=${SHOW_DOC}&tmdbId=${id}&mediaType=tv`)
+    const asked = [SHOW_DOC, 10, null, 'tv', DREAD]
+    expect(mockCheckWatchlistStatus.mock.calls).toEqual([asked, asked])
+  })
+
+  it('another title’s id is still its own', async () => {
+    await post('action=add', { mediaType: 'tv', title: 'Other', mediaId: SHOW_DOC, tmdbId: 44 })
+    const [added] = mockAddToWatchlist.mock.calls[0]
+    expect(added.tmdbId).toBe(44)
+    expect(added.libraryMediaId).toBeUndefined()
+  })
+})
+
 describe('status and remove', () => {
   const item = { id: 'w1', mediaType: 'movie', libraryMediaId: SINTEL }
 
   it('a title with no TMDB id is looked for under its library id', async () => {
-    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, libraryMediaId: SINTEL })
+    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, linkedIds: [], libraryMediaId: SINTEL })
     mockCheckWatchlistStatus.mockImplementation(async (_mediaId, _tmdbId, _playlistId, _mediaType, libraryMediaId) =>
       libraryMediaId === SINTEL ? item : null
     )
@@ -174,7 +203,7 @@ describe('status and remove', () => {
   })
 
   it('the literal "tmdbId=undefined" older web builds send is not a TMDB id', async () => {
-    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, libraryMediaId: SINTEL })
+    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, linkedIds: [], libraryMediaId: SINTEL })
 
     await get(`action=status&mediaId=${SINTEL_DOC}&tmdbId=undefined&mediaType=movie`)
 
@@ -182,7 +211,7 @@ describe('status and remove', () => {
   })
 
   it('a title with a TMDB id is looked for once, its library id alongside: its item may predate the TMDB id', async () => {
-    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: SINTEL_TMDB_ID, libraryMediaId: SINTEL })
+    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: SINTEL_TMDB_ID, linkedIds: [], libraryMediaId: SINTEL })
     mockCheckWatchlistStatus.mockResolvedValue({ id: 'w1', tmdbId: SINTEL_TMDB_ID })
 
     const response = await get(`action=status&mediaId=${SINTEL_DOC}&tmdbId=${SINTEL_TMDB_ID}&mediaType=movie`)
@@ -216,7 +245,7 @@ describe('status and remove', () => {
   })
 
   it('removes a title with no TMDB id by its mediaId', async () => {
-    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, libraryMediaId: SINTEL })
+    mockFindLibraryTitleIdentity.mockResolvedValue({ tmdbId: null, linkedIds: [], libraryMediaId: SINTEL })
     mockCheckWatchlistStatus.mockImplementation(async (_mediaId, _tmdbId, _playlistId, _mediaType, libraryMediaId) =>
       libraryMediaId === SINTEL ? item : null
     )

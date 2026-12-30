@@ -4,7 +4,9 @@ import { cache } from 'react'
 import clientPromise from '@src/lib/mongodb'
 import { ObjectId } from 'mongodb'
 import { mediaLinkKey } from '@src/utils/media/urlParser'
+import { TMDB_ID_FIELDS, linkedTmdbIds, titlesByTmdbId, tmdbIdFilter } from '@src/utils/media/tmdbIds'
 import { batchResolveMedia } from './mediaResolver.js'
+import { repeatedShowItems, savedAsSameShow } from './combinedShows.js'
 import { isLibraryMediaId, titleKey } from './playlistMerge.js'
 import { LIBRARY_MISSING_TITLE, asResolvedMedia, untitledLabel } from './tmdbMissing.js'
 import {
@@ -239,11 +241,26 @@ async function hiddenItems(collection, filter, access) {
   return { total: items.length, hiddenIds }
 }
 
-/** A playlist's item count as the viewer sees it: the query it always was for the whole library. */
+/**
+ * What a playlist leaves out for this viewer: what their scope hides, and the
+ * repeats of a combined show (combinedShows.js). The two never overlap: a
+ * combined show is one the viewer sees. `count` is how many items are left,
+ * when the scope's read has already told; null when a count needs a query of
+ * its own.
+ */
+async function leftOutItems(collection, filter, access, order) {
+  const [scoped, repeats] = await Promise.all([
+    hiddenItems(collection, filter, access),
+    repeatedShowItems(collection, filter, access, order),
+  ])
+  const ids = [...(scoped?.hiddenIds ?? []), ...repeats]
+  return { ids, count: scoped ? scoped.total - ids.length : null }
+}
+
+/** A playlist's item count as the viewer sees it: the query it always was when nothing is left out. */
 async function visibleItemCount(watchlistCollection, playlistId, access) {
-  const scoped = await hiddenItems(watchlistCollection, { playlistId }, access)
-  if (!scoped) return watchlistCollection.countDocuments({ playlistId })
-  return scoped.total - scoped.hiddenIds.length
+  const { ids, count } = await leftOutItems(watchlistCollection, { playlistId }, access)
+  return count ?? watchlistCollection.countDocuments({ playlistId, ...(ids.length > 0 ? { _id: { $nin: ids } } : {}) })
 }
 
 /**
@@ -528,9 +545,24 @@ export const getUserWatchlist = cache(async function getUserWatchlist({
 
     if (mediaType) filter.mediaType = mediaType
 
-    // Titles outside the viewer's scope, before anything is counted or paged
-    const scoped = await hiddenItems(collection, filter, access)
-    if (scoped?.hiddenIds.length > 0) filter._id = { $nin: scoped.hiddenIds }
+    // The playlist's order, which a count has no use for
+    const playlist = countOnly
+      ? null
+      : await playlistsCollection.findOne(
+          { _id: new ObjectId(actualPlaylistId) },
+          { projection: { sortBy: 1, sortOrder: 1, customOrder: 1 } }
+        )
+    const finalSortBy = sortBy || playlist?.sortBy || 'dateAdded'
+    const order = watchlistOrderStages({
+      sortBy: finalSortBy,
+      sortOrder: sortOrder || playlist?.sortOrder || 'desc',
+      customOrder: playlist?.customOrder,
+    })
+
+    // Titles outside the viewer's scope, and a combined show's second item,
+    // before anything is counted or paged
+    const leftOut = await leftOutItems(collection, filter, access, order)
+    if (leftOut.ids.length > 0) filter._id = { $nin: leftOut.ids }
 
     // Declared out here because batchResolveMedia reads it below. Declared
     // inside the block, it threw a ReferenceError for any internalOnly list
@@ -565,25 +597,25 @@ export const getUserWatchlist = cache(async function getUserWatchlist({
 
       // Check which titles exist in library AND are web-visible
       // (must agree with checkLibraryAvailability or items oscillate)
-      const inLibrary = (collectionName, tmdbIds, libraryIds, visible) => {
+      const inLibrary = (mediaType, collectionName, tmdbIds, libraryIds, visible) => {
         const asked = []
-        if (tmdbIds.length > 0) asked.push({ 'metadata.id': { $in: tmdbIds } })
+        if (tmdbIds.length > 0) asked.push(tmdbIdFilter(mediaType, tmdbIds))
         if (libraryIds.length > 0) asked.push({ mediaId: { $in: libraryIds } })
         if (asked.length === 0) return Promise.resolve([])
         return db.collection(collectionName).find(
           { $and: [asked.length === 1 ? asked[0] : { $or: asked }, visible] },
-          { projection: { 'metadata.id': 1, mediaId: 1 } }
+          { projection: { ...TMDB_ID_FIELDS[mediaType], mediaId: 1 } }
         ).toArray()
       }
       const [movieMatches, tvMatches] = await Promise.all([
-        inLibrary('FlatMovies', movieTmdbIds, movieLibraryIds, libraryMovieFilter(access)),
-        inLibrary('FlatTVShows', tvTmdbIds, tvLibraryIds, libraryShowFilter(access)),
+        inLibrary('movie', 'FlatMovies', movieTmdbIds, movieLibraryIds, libraryMovieFilter(access)),
+        inLibrary('tv', 'FlatTVShows', tvTmdbIds, tvLibraryIds, libraryShowFilter(access)),
       ])
 
       // Available titles, each within its own type: a movie in the library
       // says nothing about the show that shares its TMDB number
-      const availableMovieIds = movieMatches.map(m => m.metadata?.id).filter(Boolean)
-      const availableTvIds = tvMatches.map(t => t.metadata?.id).filter(Boolean)
+      const availableMovieIds = [...titlesByTmdbId(movieMatches).keys()]
+      const availableTvIds = [...titlesByTmdbId(tvMatches).keys()]
       const present = (matches, asked) => {
         const found = new Set(matches.map(match => match.mediaId))
         return asked.filter(libraryMediaId => found.has(libraryMediaId))
@@ -623,17 +655,8 @@ export const getUserWatchlist = cache(async function getUserWatchlist({
     // Count only query (after applying internalOnly filter if needed)
     if (countOnly) {
       // A scoped viewer's count comes from the items already read
-      return scoped ? scoped.total - scoped.hiddenIds.length : await collection.countDocuments(filter)
+      return leftOut.count ?? (await collection.countDocuments(filter))
     }
-
-    // Get playlist for sorting preferences
-    const playlist = await playlistsCollection.findOne(
-      { _id: new ObjectId(actualPlaylistId) },
-      { projection: { sortBy: 1, sortOrder: 1, customOrder: 1 } }
-    )
-
-    const finalSortBy = sortBy || playlist?.sortBy || 'dateAdded'
-    const finalSortOrder = sortOrder || playlist?.sortOrder || 'desc'
 
     // The database sorts the whole playlist, then pages it (listOrder.js).
     // Title and release-date order read details stored on each item; items
@@ -642,17 +665,11 @@ export const getUserWatchlist = cache(async function getUserWatchlist({
       await backfillSortDetails(collection, filter)
     }
 
-    const { stages, collation } = watchlistOrderStages({
-      sortBy: finalSortBy,
-      sortOrder: finalSortOrder,
-      customOrder: playlist?.customOrder,
-    })
-
     // Absolute offset overrides page-based skip for windowed fetches
     const watchlistItems = await collection
       .aggregate(
-        [{ $match: filter }, ...stages, { $skip: offset ?? page * limit }, { $limit: limit }],
-        collation ? { collation } : {}
+        [{ $match: filter }, ...order.stages, { $skip: offset ?? page * limit }, { $limit: limit }],
+        order.collation ? { collation: order.collation } : {}
       )
       .toArray()
 
@@ -825,6 +842,12 @@ export async function addToWatchlist({
       })
     }
 
+    // A playlist that holds the show under another of its ids holds the show
+    const sameShow = await savedAsSameShow(titleId, access)
+    if (sameShow && (await collection.findOne({ playlistId: playlistObjectId, ...sameShow }))) {
+      throw new Error('Item already exists in this playlist')
+    }
+
     // Minimal watchlist entry; the playlist, the title's id and media type come
     // from the upsert filter below
     const watchlistItem = {
@@ -961,11 +984,29 @@ export async function removeFromWatchlist(watchlistId) {
  * global admins; the watchlist page offers Remove and Move on those terms).
  * It used to be only the person who added an item, so a playlist's owner could
  * not remove what an admin or collaborator had put in it.
+ *
+ * A combined show's card stands for every item its playlist has for the show
+ * (combinedShows.js), so those come along: left behind, the next of them would
+ * take the card's place.
  * @returns {Promise<Array<Object>>} Full item documents
  */
 async function findRemovableItems(db, itemObjectIds, user) {
   const userObjectId = new ObjectId(user.id)
-  const items = await db.collection('Watchlist').find({ _id: { $in: itemObjectIds } }).toArray()
+  const collection = db.collection('Watchlist')
+  const named = await collection.find({ _id: { $in: itemObjectIds } }).toArray()
+  const sameShows = (
+    await Promise.all(
+      named.map(async (item) => {
+        const sameShow = await savedAsSameShow(item, FULL_LIBRARY)
+        return sameShow && { playlistId: item.playlistId, ...sameShow }
+      })
+    )
+  ).filter(Boolean)
+  const others =
+    sameShows.length > 0
+      ? await collection.find({ $or: sameShows, _id: { $nin: named.map((item) => item._id) } }).toArray()
+      : []
+  const items = [...named, ...others]
 
   const otherAddersPlaylistIds = [
     ...new Set(
@@ -996,13 +1037,13 @@ async function findRemovableItems(db, itemObjectIds, user) {
 
 /**
  * Delete the items among `itemObjectIds` that `user` may remove (findRemovableItems).
- * @returns {Promise<number>} How many were deleted
+ * @returns {Promise<number>} How many of the ones named were deleted: a combined show's other items count with its card
  */
 async function deleteRemovableItems(db, itemObjectIds, user) {
   const removable = await findRemovableItems(db, itemObjectIds, user)
   if (removable.length === 0) return 0
   const result = await db.collection('Watchlist').deleteMany({ _id: { $in: removable.map((item) => item._id) } })
-  return result.deletedCount
+  return Math.min(result.deletedCount, itemObjectIds.length)
 }
 
 /**
@@ -1096,6 +1137,13 @@ export const checkWatchlistStatus = cache(async function checkWatchlistStatus(
       if (promoted) item = await collection.findOne(query)
     }
 
+    // Saved under another TMDB id of the same show (combinedShows.js). The item
+    // keeps that id: which series a season is linked to can change back.
+    if (!item && tmdbId) {
+      const sameShow = await savedAsSameShow({ mediaType, tmdbId }, FULL_LIBRARY)
+      if (sameShow) item = await collection.findOne({ playlistId: query.playlistId, ...sameShow })
+    }
+
     if (!item) {
       return null
     }
@@ -1127,7 +1175,8 @@ export const checkWatchlistStatus = cache(async function checkWatchlistStatus(
  * @param {string} mediaId - The catalog document's _id, or the title's library id
  * @param {string} mediaType - Media type ('movie' or 'tv')
  * @param {import('@src/lib/roles/libraryScope').LibraryAccess} access - The caller's library access: a title outside it is not found
- * @returns {Promise<{ tmdbId: number|null, libraryMediaId: string|null }|null>} Null when the caller's library has no such title
+ * @returns {Promise<{ tmdbId: number|null, linkedIds: number[], libraryMediaId: string|null }|null>} Null when the caller's
+ *   library has no such title. `linkedIds`: the TMDB series a show's seasons are linked to (media/tmdbIds.js)
  */
 export async function findLibraryTitleIdentity(mediaId, mediaType, access) {
   assertLibraryAccess(access)
@@ -1144,12 +1193,13 @@ export async function findLibraryTitleIdentity(mediaId, mediaType, access) {
     .collection(mediaType === 'movie' ? 'FlatMovies' : 'FlatTVShows')
     .findOne(
       { ...named, ...(mediaType === 'movie' ? scopeMovieFilter(access) : scopeShowFilter(access)) },
-      { projection: { 'metadata.id': 1, mediaId: 1 } }
+      { projection: { ...TMDB_ID_FIELDS[mediaType], mediaId: 1 } }
     )
   if (!media) return null
 
   return {
     tmdbId: media.metadata?.id || null,
+    linkedIds: linkedTmdbIds(media),
     libraryMediaId: isLibraryMediaId(media.mediaId) ? media.mediaId : null,
   }
 }
@@ -1281,12 +1331,14 @@ export async function moveItemsToPlaylist(itemIds, targetPlaylistId) {
 
     // A title the target already holds leaves its old playlist without being
     // moved in as a second copy; moved items count as added now
-    return await mergeItemsIntoPlaylist(
+    const moved = await mergeItemsIntoPlaylist(
       collection,
       { _id: { $in: itemsToMove.map((item) => item._id) } },
       targetPlaylistObjectId,
       { stampDateAdded: true }
     )
+    // A combined show's other items moved with its card, and count with it
+    return Math.min(moved, itemIds.length)
   } catch (error) {
     console.error('Error moving items to playlist:', error)
     if (
@@ -2584,8 +2636,8 @@ export async function cleanExpiredComingSoon() {
       ? db
           .collection('FlatMovies')
           .find(
-            { $and: [{ 'metadata.id': { $in: movieTmdbIds } }, libraryMovieFilter(access)] },
-            { projection: { 'metadata.id': 1 } }
+            { $and: [tmdbIdFilter('movie', movieTmdbIds), libraryMovieFilter(access)] },
+            { projection: TMDB_ID_FIELDS.movie }
           )
           .toArray()
       : Promise.resolve([]),
@@ -2593,8 +2645,8 @@ export async function cleanExpiredComingSoon() {
       ? db
           .collection('FlatTVShows')
           .find(
-            { $and: [{ 'metadata.id': { $in: tvTmdbIds } }, libraryShowFilter(access)] },
-            { projection: { 'metadata.id': 1 } }
+            { $and: [tmdbIdFilter('tv', tvTmdbIds), libraryShowFilter(access)] },
+            { projection: TMDB_ID_FIELDS.tv }
           )
           .toArray()
       : Promise.resolve([]),
@@ -2602,8 +2654,8 @@ export async function cleanExpiredComingSoon() {
 
   // TMDB ids that are now available, per type: a movie arriving must not
   // clear the Coming Soon of a show that shares its number, or vice versa
-  const availableMovieIds = movieMatches.map((m) => m.metadata?.id).filter(Boolean)
-  const availableTvIds = tvMatches.map((t) => t.metadata?.id).filter(Boolean)
+  const availableMovieIds = [...titlesByTmdbId(movieMatches).keys()]
+  const availableTvIds = [...titlesByTmdbId(tvMatches).keys()]
 
   if (availableMovieIds.length === 0 && availableTvIds.length === 0) {
     return 0
@@ -2692,40 +2744,43 @@ export async function getMinimalCardDataForPlaylist(watchlistItems, playlist = n
       // The library id: matches a library-keyed item to its title, and is
       // left off the card (see the available branch below)
       mediaId: 1,
-      'metadata.id': 1,
       'metadata.release_date': 1,
       'metadata.first_air_date': 1
     }
 
     // Web-hidden titles are excluded here so they fall through to the
     // unavailable card branch below (degrade to unavailable, not dead-end)
-    const inLibrary = (collectionName, tmdbIds, libraryIds, visible) => {
+    const inLibrary = (mediaType, collectionName, tmdbIds, libraryIds, visible) => {
       const asked = []
-      if (tmdbIds.length > 0) asked.push({ 'metadata.id': { $in: tmdbIds } })
+      if (tmdbIds.length > 0) asked.push(tmdbIdFilter(mediaType, tmdbIds))
       if (libraryIds.length > 0) asked.push({ mediaId: { $in: libraryIds } })
       if (asked.length === 0) return Promise.resolve([])
       return db
         .collection(collectionName)
-        .find({ $and: [asked.length === 1 ? asked[0] : { $or: asked }, visible] }, { projection: minimalProjection })
+        .find(
+          { $and: [asked.length === 1 ? asked[0] : { $or: asked }, visible] },
+          { projection: { ...minimalProjection, ...TMDB_ID_FIELDS[mediaType] } }
+        )
         .toArray()
     }
 
     const [movies, tvShows] = await Promise.all([
-      inLibrary('FlatMovies', movieTmdbIds, movieLibraryIds, libraryMovieFilter(access)),
-      inLibrary('FlatTVShows', tvTmdbIds, tvLibraryIds, libraryShowFilter(access)),
+      inLibrary('movie', 'FlatMovies', movieTmdbIds, movieLibraryIds, libraryMovieFilter(access)),
+      inLibrary('tv', 'FlatTVShows', tvTmdbIds, tvLibraryIds, libraryShowFilter(access)),
     ])
 
     // titleKey -> available media document. Keyed by type too: TMDB ids
-    // repeat across media types. A title is entered under its TMDB id, and
-    // under its library id for the items keyed on that.
+    // repeat across media types. A title is entered under every TMDB id it goes
+    // by, and under its library id for the items keyed on that.
     const availableMediaMap = new Map()
     for (const [mediaType, documents, libraryIds] of [
       ['movie', movies, new Set(movieLibraryIds)],
       ['tv', tvShows, new Set(tvLibraryIds)],
     ]) {
+      for (const [tmdbId, item] of titlesByTmdbId(documents)) {
+        availableMediaMap.set(titleKey({ mediaType, tmdbId }), item)
+      }
       for (const item of documents) {
-        const tmdbId = item.metadata?.id
-        if (tmdbId) availableMediaMap.set(titleKey({ mediaType, tmdbId }), item)
         if (libraryIds.has(item.mediaId)) {
           availableMediaMap.set(titleKey({ mediaType, libraryMediaId: item.mediaId }), item)
         }
@@ -2940,6 +2995,25 @@ export async function getMinimalCardDataForPlaylist(watchlistItems, playlist = n
           return sortOrder === 'asc' ? comparison : -comparison
         })
       }
+    }
+
+    // Clients key a list on these ids: two alike and one card is lost, or an
+    // empty place is left where it belongs. The readers above keep that from
+    // happening for every way known; if another turns up, the list stays whole
+    // and the log says so.
+    const shownIds = new Set()
+    const repeated = []
+    results = results.filter((card) => {
+      const isRepeat = shownIds.has(card.id)
+      if (isRepeat) repeated.push(card.watchlistId)
+      shownIds.add(card.id)
+      return !isRepeat
+    })
+    if (repeated.length > 0) {
+      log.error(
+        { playlistId: String(playlist?.id ?? watchlistItems[0].playlistId), watchlistItemIds: repeated },
+        'Two items of a playlist became the same card; the second was left out'
+      )
     }
 
     if (process.env.DEBUG === 'true') {

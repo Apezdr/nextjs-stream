@@ -391,6 +391,10 @@ export async function DELETE(req) {
  * moved to the TMDB key by whoever looks for it next. The library id only
  * ever comes from the catalog, never from the request.
  *
+ * A show can go by more than one TMDB id: a series that is one of its seasons
+ * (media/tmdbIds.js). Named by any of them, it is kept under its own; an item
+ * saved earlier under another is found by watchlist/combinedShows.js.
+ *
  * @returns {Promise<{ error: Response } | { tmdbId?: number, libraryMediaId?: string }>}
  */
 async function identifyTitle({ mediaId, tmdbId, mediaType }, user) {
@@ -411,11 +415,8 @@ async function identifyTitle({ mediaId, tmdbId, mediaType }, user) {
     }
   }
 
-  if (tmdbId) {
-    // The library id rides along only when the library agrees which title this is
-    const sameTitle = identity.tmdbId !== null && identity.tmdbId === Number(tmdbId)
-    return { tmdbId, libraryMediaId: (sameTitle && identity.libraryMediaId) || undefined }
-  }
+  // What the library says rides along only when it agrees which title this is
+  if (tmdbId && ![identity.tmdbId, ...identity.linkedIds].includes(Number(tmdbId))) return { tmdbId }
   if (identity.tmdbId) {
     return { tmdbId: identity.tmdbId, libraryMediaId: identity.libraryMediaId || undefined }
   }

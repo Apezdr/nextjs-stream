@@ -132,6 +132,8 @@ function resetWorld() {
       { _id: id(), playlistId: MINE },
       { _id: id(), playlistId: STAFF_PICKS },
     ]),
+    // No show here goes by more than one TMDB id, so no playlist repeats one
+    'Media.FlatTVShows': fakeCollection([]),
     'Users.PlaylistVisibility': fakeCollection([
       { _id: id(), userId: ME, playlistId: STAFF_PICKS, showInApp: true, appOrder: 1, appTitle: 'Picks', hideUnavailable: true },
       { _id: id(), userId: ME, playlistId: MINE, showInApp: true, appOrder: 0, appTitle: null, hideUnavailable: false },

@@ -24,7 +24,13 @@ function clone(doc) {
   return copy
 }
 
-const read = (doc, path) => path.split('.').reduce((value, key) => (value == null ? undefined : value[key]), doc)
+// As in MongoDB, a path through an array reads that field of each of its elements
+const step = (value, key) => {
+  if (!Array.isArray(value) || /^\d+$/.test(key)) return value == null ? undefined : value[key]
+  const found = value.flatMap((element) => element?.[key] ?? [])
+  return found.length > 0 ? found : undefined
+}
+const read = (doc, path) => path.split('.').reduce(step, doc)
 
 /** A value as stored, comparable with a query operand (dates and ObjectIds as stored). */
 function comparable(value, operand) {
@@ -43,7 +49,9 @@ function matchesOperators(value, condition) {
   return Object.entries(condition).every(([op, operand]) => {
     const v = comparable(value, operand)
     switch (op) {
-      case '$in': return operand.some((candidate) => (candidate === null ? value == null : same(value, candidate)))
+      case '$in': return operand.some((candidate) =>
+        candidate === null ? value == null : same(value, candidate) || (Array.isArray(value) && value.some((element) => same(element, candidate)))
+      )
       case '$nin': return !operand.some((candidate) => (candidate === null ? value == null : same(value, candidate)))
       case '$ne': return operand === null ? value != null : !same(value, operand)
       case '$eq': return operand === null ? value == null : same(value, operand)
@@ -53,6 +61,7 @@ function matchesOperators(value, condition) {
       case '$gt': return v != null && v > operand
       case '$gte': return v != null && v >= operand
       case '$type': return operand === 'string' ? typeof value === 'string' : operand === 'object' ? value !== null && typeof value === 'object' : false
+      case '$regex': return typeof value === 'string' && new RegExp(operand).test(value)
       case '$elemMatch': return Array.isArray(value) && value.some((element) => matches(element, operand))
       default: throw new Error(`memoryMongo: unsupported operator ${op}`)
     }
@@ -127,7 +136,8 @@ function createMemoryMongo() {
       async createIndex() { return 'index' },
       async createIndexes() { return [] },
       async indexes() { return [] },
-      async findOne(filter = {}) {
+      async findOne(filter = {}, { sort } = {}) {
+        if (sort) return (await c.find(filter).sort(sort).limit(1).toArray())[0] ?? null
         const doc = c.docs.find((d) => matches(d, filter))
         return doc ? clone(doc) : null
       },

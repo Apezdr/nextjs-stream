@@ -205,7 +205,7 @@ function makeCollection() {
 }
 
 function makeDatabase() {
-  const collections = { FlatTVShows: makeCollection(), FlatSeasons: makeCollection(), FlatEpisodes: makeCollection() }
+  const collections = { FlatTVShows: makeCollection(), FlatSeasons: makeCollection(), FlatEpisodes: makeCollection(), EpisodesSetAside: makeCollection() }
   const client = { db: () => ({ collection: (name) => collections[name] }) }
   // What run/serverPass builds its services over (createDatabaseAdapter)
   const repositories = {

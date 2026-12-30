@@ -124,6 +124,18 @@ describe('a scoped user', () => {
     expect(index.hiddenMediaIds).toEqual({ movie: ['mid:m2'], tv: ['mid:a1', 'mid:c3'] })
   })
 
+  it('a show out of scope is left out by every TMDB id it goes by, unless a show in scope has it', async () => {
+    const seasons = (...ids) => ids.map((tmdb_id, i) => ({ season_number: i + 1, source: { tmdb_id, season_number: 1 } }))
+    mockCatalog.FlatTVShows[2].metadata.seasons = [{ season_number: 0 }, ...seasons(23, 31, 32)]
+    mockCatalog.FlatTVShows[0].metadata.seasons = seasons(32)
+    // Another process's catalog: this one's copy is of the shows as they were
+    await jest.isolateModulesAsync(async () => {
+      const access = require('@src/lib/roles/libraryAccess')
+      const index = await access.libraryScopeIndex(await access.libraryAccessFor({ role: 'user', roles: ['r-kids'] }))
+      expect(index.hiddenTmdbIds.tv).toEqual([22, 23, 31])
+    })
+  })
+
   it('an empty scope (the migrated Preview role) is a scope: nothing in it', async () => {
     roles = [{ id: 'r-preview', name: 'Preview', grants: {}, scope: { movieRatingCap: null, tvRatingCap: null, titles: [] } }]
     const access = await libraryAccessFor({ role: 'user', roles: ['r-preview'] })
