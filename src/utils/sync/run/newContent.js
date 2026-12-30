@@ -16,8 +16,10 @@
  *    (`media:<mediaId>`, a `mid:…` id that survives a folder rename).
  *
  * A title counts as announced when either key is in the set. A renamed movie
- * folder, or a renamed show folder (every episode), keeps its media key and is
- * not announced again; its new folder key is added to the set as well. What
+ * folder, a renamed show folder (every episode), or a season listed with
+ * another show (every episode, whatever the season's number there) keeps its
+ * media key and is not announced again; its new folder key is added to the set
+ * as well. What
  * still looks new: a renamed title without a durable identity, and an episode
  * whose numbers change (an episode's identity is its season and episode
  * numbers). A title removed from the library and added back later is not
