@@ -61,6 +61,7 @@ function matchesOperators(value, condition) {
       case '$gt': return v != null && v > operand
       case '$gte': return v != null && v >= operand
       case '$type': return operand === 'string' ? typeof value === 'string' : operand === 'object' ? value !== null && typeof value === 'object' : false
+      case '$regex': return typeof value === 'string' && new RegExp(operand).test(value)
       case '$elemMatch': return Array.isArray(value) && value.some((element) => matches(element, operand))
       default: throw new Error(`memoryMongo: unsupported operator ${op}`)
     }
@@ -135,7 +136,8 @@ function createMemoryMongo() {
       async createIndex() { return 'index' },
       async createIndexes() { return [] },
       async indexes() { return [] },
-      async findOne(filter = {}) {
+      async findOne(filter = {}, { sort } = {}) {
+        if (sort) return (await c.find(filter).sort(sort).limit(1).toArray())[0] ?? null
         const doc = c.docs.find((d) => matches(d, filter))
         return doc ? clone(doc) : null
       },

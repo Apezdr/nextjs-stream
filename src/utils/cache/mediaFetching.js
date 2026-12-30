@@ -2,6 +2,8 @@ import { cacheLife, cacheTag } from 'next/cache'
 import { getFlatRequestedMedia } from '@src/utils/flatDatabaseUtils'
 import { applyJitPreference } from '@src/utils/jit/preference'
 import { shouldRedirect, buildRedirectUrl, logRedirect } from '@src/utils/media/redirectHandler'
+import { buildMediaUrl } from '@src/utils/media/urlParser'
+import { findSeasonFromFolder } from '@src/utils/media/movedSeason'
 import { libraryAccessById } from '@src/lib/roles/libraryAccess'
 
 /**
@@ -31,6 +33,26 @@ import {
   episodeDetailsTag,
   MEDIA_CACHE_TAGS,
 } from './mediaPagesTags'
+
+/**
+ * An old link to a show whose seasons are listed with another show now: the
+ * same season (and episode) there. Null when there is none the viewer may see.
+ */
+async function fetchMovedSeason({ mediaTitle, mediaSeason, mediaEpisode, isPlayerPage }, access) {
+  const place = await findSeasonFromFolder(mediaTitle, mediaSeason)
+  if (!place) return null
+  const media = await getFlatRequestedMedia({ access, type: 'tv', id: String(place.showId) })
+  if (!media) return null
+  const redirectUrl = buildMediaUrl({
+    mediaType: 'tv',
+    mediaTitle: media.originalTitle,
+    mediaSeason: String(place.seasonNumber),
+    mediaEpisode,
+    includePlay: isPlayerPage,
+  })
+  logRedirect(mediaTitle, media.originalTitle, redirectUrl, 'movedSeason')
+  return { media, redirectUrl, notFoundType: null }
+}
 
 /**
  * Cached media fetching with redirect handling
@@ -100,7 +122,8 @@ export async function getCachedMediaWithRedirect(parsedParams, scopeId) {
     })
     
     if (!baseShow) {
-      return {
+      const moved = await fetchMovedSeason(parsedParams, access)
+      return moved ?? {
         media: null,
         redirectUrl: null,
         notFoundType: 'show',
