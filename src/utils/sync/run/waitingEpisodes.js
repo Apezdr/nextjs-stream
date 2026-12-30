@@ -14,27 +14,33 @@
  */
 
 import { resolveMediaId } from '@src/utils/sync/core/deliveryFacts'
+import { episodeNumberOfKey, seasonNumberOfKey } from './listing'
 
 /**
  * The lasting ids of the episodes the run's servers list, from the entries the
- * run was given (on a tick over some titles, theirs).
+ * run was given (on a tick over some titles, theirs). When servers list the
+ * same episode number with files of their own, the document there is the
+ * first-ranked server's, so only its id has a place to arrive at.
  *
- * @param {Object<string, {tv?: Object}>} fileServers - Server id → its entries
+ * @param {Object<string, {config?: {priority: number}, tv?: Object}>} fileServers - Server id → its entries
  * @returns {Set<string>}
  */
 export function listedEpisodeIds(fileServers) {
-  const ids = new Set()
-  for (const { tv } of Object.values(fileServers ?? {})) {
-    for (const show of Object.values(tv ?? {})) {
-      for (const season of Object.values(show?.seasons ?? {})) {
-        for (const episode of Object.values(season?.episodes ?? {})) {
+  const ranked = Object.entries(fileServers ?? {})
+    .sort(([a, x], [b, y]) => x.config.priority - y.config.priority || (a < b ? -1 : 1))
+  const idByPlace = new Map()
+  for (const [, { tv }] of ranked) {
+    for (const [title, show] of Object.entries(tv ?? {})) {
+      for (const [seasonKey, season] of Object.entries(show?.seasons ?? {})) {
+        for (const [key, episode] of Object.entries(season?.episodes ?? {})) {
+          const place = JSON.stringify([title, seasonNumberOfKey(seasonKey) ?? seasonKey, episodeNumberOfKey(key) ?? key])
           const id = resolveMediaId(episode?.mediaIdentity)
-          if (id) ids.add(id)
+          if (id && !idByPlace.has(place)) idByPlace.set(place, id)
         }
       }
     }
   }
-  return ids
+  return new Set(idByPlace.values())
 }
 
 /**

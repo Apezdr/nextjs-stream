@@ -56,12 +56,15 @@ export class SeasonSyncService {
    * @param parts - The pass's run and availability (core/types)
    * @param parentShow - The show as stored after this pass's show write
    *   (TVShowSyncService), or null when there is none
+   * @param isAnotherSeason - Whether a number stands for another season than
+   *   the one stored (EpisodeSyncService)
    */
   async syncShow(
     showTitle: string,
     payload: any,
     { run, availability }: TVPassParts,
-    parentShow: TVShowEntity | null
+    parentShow: TVShowEntity | null,
+    isAnotherSeason: (seasonNumber: number) => Promise<boolean> = async () => false
   ): Promise<SyncResult[]> {
     const results: SyncResult[] = []
 
@@ -118,7 +121,14 @@ export class SeasonSyncService {
           continue
         }
 
-        const existing = existingByNumber.get(seasonNumber) || null
+        let existing = existingByNumber.get(seasonNumber) || null
+        // What an admin wrote on the season that had this number before says
+        // nothing about this one. Without its locks the pass writes over it.
+        if (existing && this.hasLocks(existing) && await isAnotherSeason(seasonNumber)) {
+          await this.seasonRepository.dropLocks(existing)
+          const { lockedFields: _locked, manualFields: _manual, ...unlocked } = existing as any
+          existing = unlocked as SeasonEntity
+        }
         const built = await buildWithResources(
           (resources) =>
             planSeason(
@@ -231,6 +241,12 @@ export class SeasonSyncService {
     const match = key.match(/(?:season_?|s)?(\d+)/i)
     const n = match ? parseInt(match[1], 10) : NaN
     return n >= 0 ? n : null
+  }
+
+  /** Whether an admin wrote on this season; a manual entry is theirs altogether. */
+  private hasLocks(season: SeasonEntity): boolean {
+    const { lockedFields, manualFields, manualEntry } = season as any
+    return manualEntry !== true && [lockedFields, manualFields].some((fields) => Object.keys(fields ?? {}).length > 0)
   }
 
   private makeResult(

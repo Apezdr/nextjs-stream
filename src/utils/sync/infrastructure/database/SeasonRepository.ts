@@ -98,6 +98,22 @@ export class SeasonRepository extends BaseRepository<SeasonEntity> {
     }
   }
 
+  /** Take an admin's locks off a season, and the record of what they wrote by hand. */
+  async dropLocks(season: SeasonEntity): Promise<void> {
+    const syncRunId = getCurrentSyncRunId()
+    try {
+      await this.collection.updateOne(
+        { _id: (season as any)._id } as any,
+        {
+          $unset: { lockedFields: '', manualFields: '' },
+          $set: { updatedAt: new Date(), ...(syncRunId ? { syncRunId } : {}) },
+        } as any
+      )
+    } catch (error) {
+      throw new DatabaseError(`Failed to drop the locks of a season: ${error}`)
+    }
+  }
+
   /**
    * Bulk upsert seasons for a show
    */

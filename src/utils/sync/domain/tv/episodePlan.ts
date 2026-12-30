@@ -511,18 +511,25 @@ export function withSeasonNumber<T extends { season_number?: unknown }>(metadata
 const showFolderOf = (videoURL: unknown) =>
   typeof videoURL === 'string' ? videoURL.match(/\/tv\/([^/]+)\/[^/]+\/[^/]+$/)?.[1] : undefined
 
+/** The sizes of an episode's files in bytes, where the file server gave them. */
+const fileSizesOf = (sources: unknown): number[] =>
+  (Array.isArray(sources) ? sources : []).map((source) => source?.size).filter((size) => size > 0)
+
 /**
  * Whether the document stored for an episode's number is another episode's:
- * it has another lasting id, and its file was in another show's folder.
+ * it has another lasting id, and another file, from another show's folder.
  *
  * The id alone does not say so. A show folder that lost its id file gets new
- * ids for the episodes it has always had, and those keep their documents. Nor
- * is a manual entry's document ever taken from it.
+ * ids for the episodes it has always had, and a file that was moved to another
+ * folder gets one too: those keep their documents. Nor is a manual entry's
+ * document ever taken from it.
  */
 export function isAnotherEpisode(stored: EpisodeEntity, fileData: any): boolean {
   const listedId = resolveMediaId(fileData?.mediaIdentity)
   const storedId = resolveMediaId({ id: stored.mediaId })
   if (!listedId || !storedId || listedId === storedId || (stored as any).manualEntry === true) return false
+  const storedSizes = fileSizesOf(stored.sources)
+  if (fileSizesOf(fileData.sources).some((size) => storedSizes.includes(size))) return false
   const [listedFolder, storedFolder] = [showFolderOf(fileData.videoURL), showFolderOf(stored.videoURL)]
   return Boolean(listedFolder && storedFolder) && listedFolder !== storedFolder
 }
