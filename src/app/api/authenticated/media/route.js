@@ -209,10 +209,11 @@ export async function GET(req) {
 
               // For season requests, also fetch episode list
               if (mediaSeason && !mediaEpisode) {
+                // Resolve by the unique originalTitle to avoid display-title collisions
+                const showTitle = fullShowData?.originalTitle || media.originalTitle || fullShowData?.title || media.title
                 const seasonWithEpisodes = await getFlatTVSeasonWithEpisodes({
                   access,
-                  // Resolve by the unique originalTitle to avoid display-title collisions
-                  showTitle: fullShowData?.originalTitle || media.originalTitle || fullShowData?.title || media.title,
+                  showTitle,
                   seasonNumber: parseInt(mediaSeason.replace('Season ', ''))
                 })
                 
@@ -229,7 +230,7 @@ export async function GET(req) {
                   // its file for reasons that say nothing about a clip.
                   await Promise.all(
                     seasonWithEpisodes.episodes.map(async (ep) => {
-                      ep.clipBaseURL = await episodeClipBaseURL(ep, { healthWithinMs: CLIP_TRANSCODER_WAIT_MS })
+                      ep.clipBaseURL = await episodeClipBaseURL(ep, { showTitle, healthWithinMs: CLIP_TRANSCODER_WAIT_MS })
                     })
                   )
 

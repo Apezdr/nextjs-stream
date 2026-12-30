@@ -1,13 +1,18 @@
 'use client'
 
-import { useOptimistic, useTransition } from 'react'
+import { useId, useOptimistic, useTransition } from 'react'
 import { toast } from 'react-toastify'
-import { updateCaptionCheck } from '@src/utils/actions/admin_settings'
 
-/** Turns the check of new captions on and off. Saves at once. */
-export default function CaptionCheckToggle({ enabled }) {
+/**
+ * Turns one setting on and off. Saves at once.
+ *
+ * @param {(formData: FormData) => Promise<void>} props.save - A Server Action that reads `enabled`
+ * @param {string} props.failure - What to say when saving fails without a message
+ */
+export default function SettingToggle({ label, enabled, save, failure }) {
   const [isEnabled, setIsEnabled] = useOptimistic(enabled)
   const [pending, startTransition] = useTransition()
+  const labelId = useId()
 
   function toggle() {
     const formData = new FormData()
@@ -15,24 +20,24 @@ export default function CaptionCheckToggle({ enabled }) {
     startTransition(async () => {
       setIsEnabled(!isEnabled)
       try {
-        await updateCaptionCheck(formData)
+        await save(formData)
       } catch (error) {
-        toast.error(error?.message || 'Failed to save the check of new captions')
+        toast.error(error?.message || failure)
       }
     })
   }
 
   return (
     <div className="flex w-full items-center">
-      <span id="caption-check-label" className="flex-none pr-6 font-medium text-gray-900 sm:w-64">
-        Check New Captions
+      <span id={labelId} className="flex-none pr-6 font-medium text-gray-900 sm:w-64">
+        {label}
       </span>
       <span className="flex flex-auto items-center justify-end">
         <button
           type="button"
           role="switch"
           aria-checked={isEnabled}
-          aria-labelledby="caption-check-label"
+          aria-labelledby={labelId}
           disabled={pending}
           onClick={toggle}
           className={`group flex w-8 cursor-pointer rounded-full p-px ring-1 ring-inset ring-gray-900/5 transition-colors duration-200 ease-in-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${

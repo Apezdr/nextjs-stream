@@ -557,6 +557,39 @@ export function sanitizeCardData(item, popup = false, context = {}) {
 }
 
 /**
+ * The media processor's address for the clips of a title, without which part of
+ * it or in what form.
+ *
+ * @param {Object} item - The media item; a TV item with its season and episode
+ * @param {string} type - 'movie' or 'tv'
+ * @param {string} title - The movie's or show's originalTitle
+ * @returns {string|null} Null for a TV item without its season and episode:
+ *   the processor has no clip route for a show.
+ */
+export function processorClipAddress(item, type, title) {
+  const nodeJSURL = getServer(
+    item?.videoSource || item?.videoInfoSource || 'default'
+  ).syncEndpoint
+
+  // For TV shows, check for season/episode data in multiple locations
+  let seasonEpisodePath = ''
+  if (type === 'tv') {
+    // Check for season/episode data at top level (from horizontal-list API)
+    // `??`, not `||`: season 0 (specials) is a season.
+    const seasonNumber = item?.seasonNumber ?? item?.metadata?.season_number
+    const episodeNumber = item?.episodeNumber ?? item?.episode?.episodeNumber
+
+    if (seasonNumber == null || episodeNumber == null) return null
+    seasonEpisodePath = `/${encodeURIComponent(seasonNumber)}/${encodeURIComponent(episodeNumber)}`
+  }
+
+  // The title is a folder name and can hold anything: written into the path as
+  // it is, a `?` or `#` in it ("The End?") ends the path there and whatever
+  // follows is lost, and a `%` is read as an escape.
+  return `${nodeJSURL}/videoClip/${type}/${encodeURIComponent(title)}${seasonEpisodePath}`
+}
+
+/**
  * Generates a clip video URL with adjusted start and end times.
  *
  * @param {Object} item - The media item containing video information.
@@ -575,30 +608,10 @@ export const generateClipVideoURL = cache((item, type, title, useOriginalVideo =
     if (!range) return null
     const { start, end } = range
 
-    // Generate sanitized URL with adjusted start and end times
-    const nodeJSURL = getServer(
-      item?.videoSource || item?.videoInfoSource || 'default'
-    ).syncEndpoint
-    
-    // For TV shows, check for season/episode data in multiple locations
-    let seasonEpisodePath = ''
-    if (type === 'tv') {
-      // Check for season/episode data at top level (from horizontal-list API)
-      // `??`, not `||`: season 0 (specials) is a season.
-      const seasonNumber = item?.seasonNumber ?? item?.metadata?.season_number
-      const episodeNumber = item?.episodeNumber ?? item?.episode?.episodeNumber
+    const address = processorClipAddress(item, type, title)
+    if (!address) return null
+    let clipURL = `${address}?start=${start}&end=${end}`
 
-      // The processor has no clip route for a show without its episode.
-      if (seasonNumber == null || episodeNumber == null) return null
-      seasonEpisodePath = `/${encodeURIComponent(seasonNumber)}/${encodeURIComponent(episodeNumber)}`
-    }
-
-    // Build the base URL with start and end parameters. The title is a folder
-    // name and can hold anything: written into the path as it is, a `?` or `#`
-    // in it ("The End?") ends the path there and the start and end are lost,
-    // and a `%` is read as an escape.
-    let clipURL = `${nodeJSURL}/videoClip/${type}/${encodeURIComponent(title)}${seasonEpisodePath}?start=${start}&end=${end}`
-    
     // Add useOriginalVideo parameter if requested
     if (useOriginalVideo) {
       clipURL += '&useOriginalVideo=true'
@@ -820,7 +833,7 @@ export function sanitizeTVData(media, options = {}) {
           playbackSource: episode.playbackSource || null,
           rawVideoURL: episode.rawVideoURL || null,
           // Where the app cuts a preview of the episode from, adding `start`
-          // and `end`. Absent when no transcoder can make one.
+          // and `end`. Absent when nothing can make one (episodeClipBaseURL).
           ...(episode.clipBaseURL && { clipBaseURL: episode.clipBaseURL }),
           watchHistory: episode.watchHistory || null,
           ...(Array.isArray(episode.watchingNow) && { watchingNow: episode.watchingNow }),

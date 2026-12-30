@@ -128,6 +128,16 @@ export async function updateAutoCaptions(formData) {
   return {}
 }
 
+/** Whether media processors make the TV app's episode previews where no transcoder can. */
+export async function updateEpisodePreviews(formData) {
+  'use server'
+  await adminGate.action()
+
+  await jitServeSettingsManager.setJitServeSettings({ episodeClipsFromProcessor: formData.get('enabled') === 'true' })
+  invalidateCachedJitServeSettings()
+  refresh()
+}
+
 /** Turn the check of new captions on or off, for every media processor. */
 export async function updateCaptionCheck(formData) {
   'use server'

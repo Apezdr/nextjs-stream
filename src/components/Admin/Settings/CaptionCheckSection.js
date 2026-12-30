@@ -1,5 +1,6 @@
 import { getCaptionChecks } from '@src/lib/captions/captionChecks'
-import CaptionCheckToggle from './CaptionCheckToggle'
+import { updateCaptionCheck } from '@src/utils/actions/admin_settings'
+import SettingToggle from './SettingToggle'
 
 /**
  * Whether new captions are checked against their films, and what was found.
@@ -10,7 +11,12 @@ export default async function CaptionCheckSection({ enabled }) {
 
   return (
     <section className="w-full py-6 text-left" aria-label="Check of new captions">
-      <CaptionCheckToggle enabled={enabled} />
+      <SettingToggle
+        label="Check New Captions"
+        enabled={enabled}
+        save={updateCaptionCheck}
+        failure="Failed to save the check of new captions"
+      />
       <p className="mt-1 text-xs text-gray-500">
         Compares each caption that arrives with what is said in the film, and lists the ones that look wrong. It only
         reports: no caption is changed or removed.

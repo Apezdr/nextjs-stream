@@ -1,5 +1,6 @@
 jest.mock('next/cache', () => ({
   revalidatePath: jest.fn(),
+  refresh: jest.fn(),
 }))
 
 jest.mock('@src/utils/admin_database', () => {
@@ -27,11 +28,11 @@ jest.mock('@src/lib/roles/gates', () => ({
   adminGate: { action: jest.fn().mockResolvedValue({ id: 'admin-1', role: 'admin' }) },
 }))
 
-import { revalidatePath } from 'next/cache'
+import { refresh, revalidatePath } from 'next/cache'
 import { __mockSetJitServeSettings as mockSetJitServeSettings } from '@src/utils/admin_database'
 import { invalidateCachedJitServeSettings } from '@src/utils/jit/serveSettings'
 import { invalidateTranscoderHealthCache } from '@src/utils/jit/health'
-import { updateJitServeSettings } from '@src/utils/actions/admin_settings'
+import { updateEpisodePreviews, updateJitServeSettings } from '@src/utils/actions/admin_settings'
 
 function settingsForm(mode, maxQueued = '') {
   const formData = new FormData()
@@ -72,5 +73,26 @@ describe('updateJitServeSettings', () => {
     expect(invalidateCachedJitServeSettings).not.toHaveBeenCalled()
     expect(invalidateTranscoderHealthCache).not.toHaveBeenCalled()
     expect(revalidatePath).not.toHaveBeenCalled()
+  })
+})
+
+describe('updateEpisodePreviews', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  test.each([
+    ['true', true],
+    ['false', false],
+  ])('saves %s and nothing of the delivery settings, then forgets the old answer', async (enabled, expected) => {
+    const formData = new FormData()
+    formData.set('enabled', enabled)
+    await updateEpisodePreviews(formData)
+
+    expect(mockSetJitServeSettings.mock.calls).toEqual([[{ episodeClipsFromProcessor: expected }]])
+    expect(invalidateCachedJitServeSettings.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockSetJitServeSettings.mock.invocationCallOrder[0]
+    )
+    expect(refresh).toHaveBeenCalledTimes(1)
   })
 })

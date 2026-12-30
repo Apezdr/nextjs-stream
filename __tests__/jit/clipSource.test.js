@@ -5,7 +5,7 @@
  * transcoder or from the media processor. A transcoder is optional per server,
  * so every condition that isn't met leaves the clip where it always was.
  * episodeClipBaseURL: the address the TV app cuts an episode's previews from,
- * by the same conditions.
+ * by the same conditions, except that the media processor has to be allowed to.
  */
 const mockSettings = { mode: 'prefer' }
 jest.mock('@src/utils/jit/serveSettings', () => ({ getCachedJitServeSettings: async () => mockSettings }))
@@ -49,6 +49,7 @@ const realFetch = global.fetch
 
 beforeEach(() => {
   mockSettings.mode = 'prefer'
+  mockSettings.episodeClipsFromProcessor = false
   leaveClipsToProcessor([])
   _resetHealthCacheForTests()
   global.fetch = answering({ status: 'healthy', features: FEATURES })
@@ -268,20 +269,23 @@ describe('the address a client cuts an episode clip from', () => {
     duration: 45 * 60 * 1000,
     jitUrl: JIT,
     jitEligible: true,
+    seasonNumber: 1,
+    episodeNumber: 1,
     ...overrides,
   })
+  const addressOf = (item, options) => episodeClipBaseURL(item, { showTitle: 'A Show', ...options })
 
   it("is the transcoder's clip file with everything set but the window", async () => {
-    expect(await episodeClipBaseURL(episode())).toBe(BASE)
+    expect(await addressOf(episode())).toBe(BASE)
   })
 
   it('carries no window of its own, nor anything else meant for the playlist', async () => {
-    expect(await episodeClipBaseURL(episode({ jitUrl: `${JIT}?range=pq&start=1&end=2` }))).toBe(BASE)
+    expect(await addressOf(episode({ jitUrl: `${JIT}?range=pq&start=1&end=2` }))).toBe(BASE)
   })
 
   it('needs nothing of the transcoder that only a playlist does', async () => {
     global.fetch = answering({ features: ['clip-file-v1', 'low-priority-v1'] })
-    expect(await episodeClipBaseURL(episode())).toBe(BASE)
+    expect(await addressOf(episode())).toBe(BASE)
     expect((await chooseMovieClip(movie())).source).toBe('processor')
   })
 
@@ -291,7 +295,7 @@ describe('the address a client cuts an episode clip from', () => {
     ['has no known length', 'prefer', { duration: undefined }],
   ])('is there for an episode that %s', async (_, mode, overrides) => {
     mockSettings.mode = mode
-    expect(await episodeClipBaseURL(episode(overrides))).toBe(BASE)
+    expect(await addressOf(episode(overrides))).toBe(BASE)
   })
 
   it.each([
@@ -300,26 +304,61 @@ describe('the address a client cuts an episode clip from', () => {
     ['a link that is not a master playlist', { jitUrl: `${ORIGIN}/stream/a2V5/file` }],
     ['delivery turned off for it', { jitServeOverride: 'off' }],
   ])('is not there for an episode with %s', async (_, overrides) => {
-    expect(await episodeClipBaseURL(episode(overrides))).toBeNull()
+    expect(await addressOf(episode(overrides))).toBeNull()
   })
 
   it('is not there when delivery is off for the whole app', async () => {
     mockSettings.mode = 'off'
-    expect(await episodeClipBaseURL(episode({ jitServeOverride: 'on' }))).toBeNull()
+    expect(await addressOf(episode({ jitServeOverride: 'on' }))).toBeNull()
   })
 
   it('is not there when the transcoder is down', async () => {
     global.fetch = answering({}, 503)
-    expect(await episodeClipBaseURL(episode())).toBeNull()
+    expect(await addressOf(episode())).toBeNull()
   })
 
   it.each(['clip-file-v1', 'low-priority-v1'])('is not there when the transcoder does not advertise %s', async (missing) => {
     global.fetch = answering({ features: FEATURES.filter((feature) => feature !== missing) })
-    expect(await episodeClipBaseURL(episode())).toBeNull()
+    expect(await addressOf(episode())).toBeNull()
   })
 
   it('is not waited for longer than the caller allows', async () => {
     global.fetch = jest.fn(() => new Promise(() => {}))
-    expect(await episodeClipBaseURL(episode(), { healthWithinMs: 20 })).toBeNull()
+    expect(await addressOf(episode(), { healthWithinMs: 20 })).toBeNull()
+  })
+
+  describe('where the admin lets the media processor make them', () => {
+    const FROM_THE_PROCESSOR = 'https://default.example.com/node/videoClip/tv/A%20Show/1/1/clip.mp4?priority=low'
+    beforeEach(() => {
+      mockSettings.episodeClipsFromProcessor = true
+    })
+
+    it("is still the transcoder's when that can make one", async () => {
+      expect(await addressOf(episode())).toBe(BASE)
+    })
+
+    it.each([
+      ['has no transcoder link', () => ({ jitUrl: null })],
+      ['is not to be played through the transcoder', () => ({ jitServeOverride: 'off' })],
+      ['has a transcoder that is down', () => { global.fetch = answering({}, 503) }],
+      ['has a transcoder that is too old', () => { global.fetch = answering({ features: ['low-priority-v1'] }) }],
+      ['is in an app with delivery turned off', () => { mockSettings.mode = 'off' }],
+    ])("is the processor's for an episode that %s", async (_, arrange) => {
+      expect(await addressOf(episode(arrange()))).toBe(FROM_THE_PROCESSOR)
+    })
+
+    it('is on the server that has the file, by the folder of the show, whatever is in its name', async () => {
+      const item = episode({ jitUrl: null, videoSource: 'attic', seasonNumber: 0, episodeNumber: 12 })
+      expect(await addressOf(item, { showTitle: 'Who? 100% #1' })).toBe(
+        'https://attic.example.com/node/videoClip/tv/Who%3F%20100%25%20%231/0/12/clip.mp4?priority=low'
+      )
+    })
+
+    it.each([
+      ['no video', { videoURL: null }],
+      ['no number', { episodeNumber: undefined }],
+    ])('is not there for an episode with %s', async (_, overrides) => {
+      expect(await addressOf(episode({ jitUrl: null, ...overrides }))).toBeNull()
+    })
   })
 })

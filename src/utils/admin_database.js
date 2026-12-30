@@ -104,6 +104,9 @@ const JIT_SERVE_DEFAULTS = Object.freeze({
   mode: null,
   // null = no queue ceiling override; falls back to JIT_SERVE_MAX_QUEUED.
   maxQueued: null,
+  // Whether the media processor makes the TV app's episode previews where no
+  // transcoder can (episodeClipBaseURL).
+  episodeClipsFromProcessor: false,
 })
 
 export class JitServeSettingsManager {
@@ -116,7 +119,8 @@ export class JitServeSettingsManager {
     return { ...JIT_SERVE_DEFAULTS, ...(doc?.value || {}) }
   }
 
-  async setJitServeSettings({ mode, maxQueued }) {
+  /** Saves the settings that are given, and leaves the others as they are. */
+  async setJitServeSettings({ mode, maxQueued, episodeClipsFromProcessor }) {
     const client = await clientPromise
     const update = {}
     // mode: 'off' | 'rescue' | 'prefer' sets an override; null clears it
@@ -126,6 +130,9 @@ export class JitServeSettingsManager {
     }
     if (maxQueued === null || (Number.isInteger(maxQueued) && maxQueued >= 0)) {
       update['value.maxQueued'] = maxQueued
+    }
+    if (typeof episodeClipsFromProcessor === 'boolean') {
+      update['value.episodeClipsFromProcessor'] = episodeClipsFromProcessor
     }
     if (Object.keys(update).length === 0) return
     await client
