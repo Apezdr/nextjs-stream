@@ -35,14 +35,17 @@ import {
 } from './mediaPagesTags'
 
 /**
- * An old link to a show whose seasons are listed with another show now: the
- * same season (and episode) there. Null when there is none the viewer may see.
+ * An old link to a season that is listed with another show now: the same season
+ * (and episode) there. Null when there is none the viewer may see.
  */
 async function fetchMovedSeason({ mediaTitle, mediaSeason, mediaEpisode, isPlayerPage }, access) {
   const place = await findSeasonFromFolder(mediaTitle, mediaSeason)
   if (!place) return null
   const media = await getFlatRequestedMedia({ access, type: 'tv', id: String(place.showId) })
   if (!media) return null
+  // The page it leads to has to be there, or the two would send each other back and forth
+  const season = await getFlatRequestedMedia({ access, type: 'tv', title: media.originalTitle, season: String(place.seasonNumber) })
+  if (!season) return null
   const redirectUrl = buildMediaUrl({
     mediaType: 'tv',
     mediaTitle: media.originalTitle,
@@ -164,7 +167,8 @@ export async function getCachedMediaWithRedirect(parsedParams, scopeId) {
           notFoundType = seasonOnly ? 'episode' : 'season'
         }
         
-        return {
+        const moved = notFoundType === 'season' ? await fetchMovedSeason(parsedParams, access) : null
+        return moved ?? {
           media: null,
           redirectUrl: null,
           notFoundType,
