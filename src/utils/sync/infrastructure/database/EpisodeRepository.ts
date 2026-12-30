@@ -161,6 +161,22 @@ export class EpisodeRepository extends BaseRepository<EpisodeEntity> {
   }
 
   /**
+   * The documents that have any of these durable ids, the longest in the
+   * library first.
+   */
+  async findByMediaIds(mediaIds: string[]): Promise<EpisodeEntity[]> {
+    if (mediaIds.length === 0) return []
+    try {
+      return await this.collection
+        .find({ mediaId: { $in: mediaIds } } as any)
+        .sort({ initialDiscoveryDate: 1 })
+        .toArray()
+    } catch (error) {
+      throw new DatabaseError(`Failed to find episodes by media id: ${error}`)
+    }
+  }
+
+  /**
    * Find specific episode
    */
   async findEpisode(showTitle: string, seasonNumber: number, episodeNumber: number): Promise<EpisodeEntity | null> {

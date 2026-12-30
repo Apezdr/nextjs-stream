@@ -412,7 +412,7 @@ export function planEpisode(
     }
 
     if (episodeMetadata && typeof episodeMetadata === 'object' && !episodeMetadata.error) {
-      incomingMetadata = episodeMetadata
+      incomingMetadata = withSeasonNumber(episodeMetadata, seasonNumber)
     }
   }
   if (!metadataFromFreshFetch) holdBack('metadata')
@@ -495,6 +495,16 @@ export function planEpisode(
   }
 
   return { plan: { ...plan, ...draftWritePlan(existing, entity, [...new Set(unset)]), needs: resources.needs } }
+}
+
+/**
+ * An episode's metadata, numbered for the season it is shown in. The file is
+ * written in the episode's folder, and a season may be published under another
+ * show and number than its folder's.
+ */
+export function withSeasonNumber<T extends { season_number?: unknown }>(metadata: T, seasonNumber: number): T {
+  if (typeof metadata?.season_number !== 'number' || metadata.season_number === seasonNumber) return metadata
+  return { ...metadata, season_number: seasonNumber }
 }
 
 /**

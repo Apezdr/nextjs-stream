@@ -110,6 +110,15 @@ describe('buildWatchHistoryObject', () => {
     })
   })
 
+  it('says where the episode is now, not where it was when it was watched', () => {
+    const watched = { playbackTime: 60, showId: 'old show', seasonNumber: 1, episodeNumber: 3 }
+    const episode = { showId: { toString: () => 'new show' }, seasonNumber: 2, episodeNumber: 3 }
+    expect(buildWatchHistoryObject(episode, watched)).toMatchObject({ showId: 'new show', seasonNumber: 2, episodeNumber: 3 })
+    // An item that does not say which episode it is leaves the row's word
+    expect(buildWatchHistoryObject({ showId: 'new show', seasonNumber: 2 }, watched))
+      .toMatchObject({ showId: 'old show', seasonNumber: 1, episodeNumber: 3 })
+  })
+
   it('completion is one threshold for every client', () => {
     expect(WATCH_COMPLETION_PERCENT).toBe(95)
     expect(computeWatchProgress(6900, 7_200_000)).toEqual({ progressPercent: 95.8, completed: true })

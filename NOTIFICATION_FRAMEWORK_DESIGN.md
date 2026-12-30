@@ -33,6 +33,7 @@ What follows from that:
 ### Renamed titles
 - A renamed movie folder (a year fixed, a change of case) keeps its media key and is not announced again. Its new folder key is added to the set.
 - A renamed show folder keeps every episode's media key, so none of its episodes is announced again.
+- A season that is listed with another show (a season link with a `folder`, on the file server) keeps every episode's media key too, whatever its number there: the id comes from the folder the files are in. None of its episodes is announced again.
 - Two cases still look new:
   - a renamed title with no durable identity (an older processor, or a sidecar it could not write);
   - an episode whose numbers change, since an episode's identity is its season and episode numbers.
