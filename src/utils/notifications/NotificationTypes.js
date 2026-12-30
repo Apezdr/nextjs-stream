@@ -13,7 +13,9 @@ export const NOTIFICATION_TYPES = {
   MAINTENANCE: 'maintenance',
   CLIENT_ERROR: 'client_error',
   // A media processor's log alert (src/utils/logAlerts/adminNotifier.js)
-  LOG_ALERT: 'log_alert'
+  LOG_ALERT: 'log_alert',
+  // Something this app's own server found wrong (src/utils/watchlist/repeatedCardNotifier.js)
+  APP_ERROR: 'app_error'
 };
 
 export const NOTIFICATION_PRIORITIES = {
@@ -141,6 +143,8 @@ export const getNotificationIcon = (type) => {
       return '🚨';
     case NOTIFICATION_TYPES.LOG_ALERT:
       return '📟';
+    case NOTIFICATION_TYPES.APP_ERROR:
+      return '🐞';
     default:
       return '🔔';
   }

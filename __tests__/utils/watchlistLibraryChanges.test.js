@@ -53,6 +53,7 @@ const { GET: watchlistGet, POST: watchlistPost, DELETE: watchlistDelete } = requ
 const { GET: contentGet } = require('@src/app/api/authenticated/watchlist-content/route')
 const { GET: rowGet } = require('@src/app/api/authenticated/horizontal-list/route')
 const { getHomeRows } = require('@src/utils/watchlist/homeRows')
+const { REVISION, bumpRevision } = require('@src/utils/changes/revisions')
 
 const url = (path, params) => `https://cinema.example/api/authenticated/${path}?${new URLSearchParams(params)}`
 const json = async (response) => {
@@ -174,24 +175,26 @@ const sameTitles = (cards, titles) => {
   cards.forEach((card, i) => expect(card.title).toEqual(titles[i] instanceof RegExp ? expect.stringMatching(titles[i]) : titles[i]))
 }
 
-let mockNow = Date.now()
+const now = Date.now()
 beforeEach(() => {
-  // Past the half minute the combined shows are kept for
-  mockNow += 60_000
-  jest.spyOn(Date, 'now').mockImplementation(() => mockNow)
+  jest.spyOn(Date, 'now').mockImplementation(() => now)
   mockLog.error.mockClear()
   for (const method of ['log', 'warn', 'error']) jest.spyOn(console, method).mockImplementation(() => {})
   day = 0
   mockMongo.collection('Watchlist').docs = []
   mockMongo.collection('Playlists').docs = [{ _id: new ObjectId(PLAYLIST_ID), ownerId: new ObjectId(mockUserId), name: 'Mine', isDefault: true, sortBy: 'dateAdded', sortOrder: 'desc' }]
   fill()
+  bumpRevision(REVISION.LIBRARY)
 })
 afterEach(() => jest.restoreAllMocks())
 
 describe.each(Object.entries(CHANGES))('%s', (_, { to, titles, newest = titles, gone, oneShow = [] }) => {
-  beforeEach(() => {
+  // The list is read, the library changes, and the next read is right: no time passes
+  beforeEach(async () => {
+    await READERS['the list page']()
     emptyLibrary()
     to()
+    bumpRevision(REVISION.LIBRARY)
   })
 
   it.each(Object.keys(READERS))('%s: each title once, with an id of its own, in order and counted', async (reader) => {
@@ -251,27 +254,33 @@ describe.each(Object.entries(CHANGES))('%s', (_, { to, titles, newest = titles, 
   })
 })
 
-describe('should two items become one card some other way', () => {
-  // A title with no TMDB id was saved under the library's id, has been given
-  // one since, and is on the list under that too
-  beforeEach(() => {
+describe('a title found on the list twice is settled by the read that finds it', () => {
+  const whole = async (read, titles) => {
+    const cards = await read()
+    sameTitles(cards, titles)
+    expect(new Set(cards.map((card) => card.id)).size).toBe(cards.length)
+    expect(mockLog.error).not.toHaveBeenCalled()
+  }
+  const inOnePage = {
+    'the list page': async () => (await get(watchlistGet, 'watchlist', { action: 'playlist-items', playlistId: PLAYLIST_ID, page: 0, limit: 30 })).items,
+    'the apps’ My List': async () => (await get(contentGet, 'watchlist-content', { action: 'content', playlistId: PLAYLIST_ID, page: 0, limit: 30, includeUnavailable: 'true' })).currentItems,
+    'a home row': async () => (await get(rowGet, 'horizontal-list', { type: 'playlist', playlistId: PLAYLIST_ID, page: 0, limit: 30 })).currentItems,
+  }
+
+  // The sync has written the combined show and not yet said that the library changed
+  it.each(Object.entries(inOnePage))('%s: series combined since the last read', async (_, read) => {
+    await read()
+    emptyLibrary()
+    CHANGES['two series become seasons of a third'].to()
+    await whole(read, ['Lantern', 'Coast', 'TMDB 77', 'Harbor'])
+  })
+
+  // Saved under the library's id, given a TMDB id since, and on the list under that too
+  it.each(Object.entries(inOnePage))('%s: a title saved under both its ids', async (_, read) => {
     film('Meadow', 300, { mediaId: 'mid:meadow' })
     save('movie', 'mid:meadow', 'Meadow')
     save('movie', 300, 'Meadow')
-  })
-
-  it.each(['the apps’ My List', 'a home row'])('%s stays whole, and the log says so', async (reader) => {
-    const path = reader === 'a home row' ? [rowGet, 'horizontal-list', { type: 'playlist' }] : [contentGet, 'watchlist-content', { action: 'content' }]
-    const { currentItems } = await get(path[0], path[1], { ...path[2], playlistId: PLAYLIST_ID, page: 0, limit: 30 })
-    expect(currentItems.filter((card) => card.title === 'Meadow')).toHaveLength(1)
-    expect(new Set(currentItems.map((card) => card.id)).size).toBe(currentItems.length)
-    expect(mockLog.error).toHaveBeenCalledWith(expect.objectContaining({ playlistId: PLAYLIST_ID }), expect.stringContaining('became the same card'))
-  })
-
-  it('the read itself puts it right: one item is left', async () => {
-    await READERS['the apps’ My List']()
+    await whole(read, ['Meadow', 'Lantern', 'Coast III', 'Coast II', 'TMDB 77', 'Coast', 'Harbor'])
     expect(mockMongo.collection('Watchlist').docs.filter((item) => item.title === 'Meadow')).toHaveLength(1)
-    const { cards, count } = await READERS['the apps’ My List']()
-    expect(count).toBe(cards.length)
   })
 })
