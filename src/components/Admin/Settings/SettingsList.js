@@ -6,6 +6,7 @@ import AutomatedTasksSettings from '@components/Admin/Settings/AutomatedTasksSet
 import AutoSyncToggle from '@components/Admin/Settings/AutoSyncToggle'
 import AutoCaptionsSection, { AutoCaptionsSkeleton } from '@components/Admin/Settings/AutoCaptionsSection'
 import CaptionCheckSection, { CaptionCheckSkeleton } from '@components/Admin/Settings/CaptionCheckSection'
+import EpisodePreviewsSection, { EpisodePreviewsSkeleton } from '@components/Admin/Settings/EpisodePreviewsSection'
 import JitServeSettings from '@components/Admin/Settings/JitServeSettings'
 import LastSyncTime from '@components/Admin/Settings/LastSyncTime'
 import { EyeIcon, EyeSlashIcon } from '@heroicons/react/20/solid'
@@ -90,6 +91,9 @@ export default function SettingsList({ settings }) {
               maxQueued={jitServeConfig?.maxQueued ?? null}
               envMode={(process.env.JIT_SERVE_MODE || 'rescue').toLowerCase()}
             />
+            <Suspense fallback={<EpisodePreviewsSkeleton />}>
+              <EpisodePreviewsSection enabled={jitServeConfig?.episodeClipsFromProcessor === true} />
+            </Suspense>
           </SettingsSection>
         </div>
         <section className="border-t border-gray-200 pt-10 text-center" aria-labelledby="wipe-media">

@@ -1,13 +1,13 @@
 /**
  * Who makes a movie's preview clip: its JIT transcoder, or the media processor.
- * And the address a client cuts its own clips of an episode from, which only a
- * transcoder can serve (episodeClipBaseURL).
+ * And the address a client cuts its own clips of an episode from
+ * (episodeClipBaseURL), which either can serve.
  *
- * The media processor makes one file per clip, slowly (an encode can take 30 s
- * on the CPU), and every host has it. A transcoder serves the same moment as a
- * short window of its ordinary stream, or as one file sent while it is made, and
- * has the first of it ready in a few seconds, but it is optional per server, so
- * it is asked only when it can be:
+ * The media processor makes a movie's clip as one file, slowly (an encode can
+ * take 30 s on the CPU), and every host has it. A transcoder serves the same
+ * moment as a short window of its ordinary stream, or as one file sent while it
+ * is made, and has the first of it ready in a few seconds, but it is optional
+ * per server, so it is asked only when it can be:
  *
  * - the title has a jitUrl;
  * - the delivery mode is not `off`, nor is the title pinned to `off` (an
@@ -28,11 +28,12 @@
  *   over 50 seconds of preview.
  */
 
-import { generateClipVideoURL } from '@src/utils/auth_utils'
+import { generateClipVideoURL, processorClipAddress } from '@src/utils/auth_utils'
 import { clipWindow } from '@src/utils/clipWindow'
 import { getTranscoderFeatures, isTranscoderHealthy, isTranscoderHealthyWithin } from './health'
 import { resolveJitOverride } from './overrides'
 import { getEffectiveJitServeMode } from './preference'
+import { getCachedJitServeSettings } from './serveSettings'
 
 /** What a transcoder needs for a movie's clip: a window of the title's stream. */
 const WINDOW_FEATURES = [
@@ -174,17 +175,26 @@ export async function chooseMovieClip(movie, { healthWithinMs } = {}) {
  * picture is what counts. A window takes several requests, each after the last,
  * and an encode of every size.
  *
- * Only a transcoder has one. The media processor makes a file for each window,
- * which takes longer than anybody waits for a preview and would leave a file
- * behind for each place a viewer stopped at. Without an address the client
- * keeps its still picture.
+ * The transcoder's, when it can make one. Else the media processor's, where the
+ * admin has turned that on (Settings, "Episode Previews"): it converts HDR on
+ * the CPU, which not every server has to spare. Its clip may begin up to five
+ * seconds early, and is otherwise the same to a client. Without either there is
+ * no address, and the client keeps its still picture.
  *
  * @param {object} episode - A flat episode, jitUrl, jitServeOverride, seasonId
  *   and showId included, before or after applyJitPreference.
- * @param {object} [options]
+ * @param {object} options
+ * @param {string} options.showTitle - The show's originalTitle
  * @param {number} [options.healthWithinMs] - As for chooseMovieClip.
  * @returns {Promise<string|null>}
  */
-export async function episodeClipBaseURL(episode, { healthWithinMs } = {}) {
-  return transcoderClip(episode, clipFileUrl, FILE_FEATURES, healthWithinMs)
+export async function episodeClipBaseURL(episode, { showTitle, healthWithinMs }) {
+  const fromTranscoder = await transcoderClip(episode, clipFileUrl, FILE_FEATURES, healthWithinMs)
+  if (fromTranscoder) return fromTranscoder
+
+  if (!episode?.videoURL || !(await getCachedJitServeSettings())?.episodeClipsFromProcessor) return null
+  const address = processorClipAddress(episode, 'tv', showTitle)
+  // The processor has no priorities. The query is there so that both addresses
+  // have one, and a client that adds `&start=` is right about either.
+  return address && `${address}/clip.mp4?priority=low`
 }
