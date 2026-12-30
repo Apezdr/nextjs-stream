@@ -236,7 +236,10 @@ export class TVShowSyncService {
 
       // 4. Bulk-upsert all seasons (one bulkWrite per show)
       const childResults: SyncResult[] = []
-      childResults.push(...await this.seasonSyncService.syncShow(showTitle, payload, parts, storedShow))
+      childResults.push(...await this.seasonSyncService.syncShow(
+        showTitle, payload, parts, storedShow,
+        (seasonNumber) => this.episodeSyncService.isAnotherSeason(showTitle, seasonNumber, payload, parts, storedShow)
+      ))
 
       // 5. Bulk-upsert all episodes (one bulkWrite per season)
       childResults.push(...await this.episodeSyncService.syncShow(showTitle, payload, parts, storedShow))

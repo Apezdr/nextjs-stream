@@ -370,6 +370,53 @@ describe('a season number that stands for another season now', () => {
     expect(byId('mid:new id:s01e01')).toMatchObject({ _id, ...REMEMBERED })
   })
 
+  it('files that were moved to another folder keep their documents, whichever way they went', async () => {
+    const sized = (seasonData) => {
+      Object.values(seasonData.episodes).forEach((episode, i) => { episode.sources[0].size = 1000 + i })
+      return seasonData
+    }
+    await settle({ Tides: show('Tides', { 'Season 1': season('Tides'), 'Season 2': sized(season('Tides Again', 2)) }) })
+    const mine = Object.assign(byId('mid:Tides Again:s01e01'), REMEMBERED)
+
+    const inside = JSON.parse(JSON.stringify(sized(season('Tides', 2, 'Tides two'))).replaceAll('Season%201', 'Season%202'))
+    await settle({ Tides: show('Tides', { 'Season 1': season('Tides'), 'Season 2': inside }) })
+    expect(byId('mid:Tides two:s01e01')).toMatchObject({ _id: mine._id, ...REMEMBERED })
+
+    await settle({ Tides: show('Tides', { 'Season 1': season('Tides'), 'Season 2': sized(season('Undertow', 2)) }) })
+    expect(byId('mid:Undertow:s01e01')).toMatchObject({ _id: mine._id, ...REMEMBERED })
+  })
+
+  it('a season keeps no title or poster an admin wrote for the one that had its number', async () => {
+    await settle({ Tides: link(['Aground']), ...own('Undertow') })
+    const season2 = () => docs('FlatSeasons').find((d) => d.seasonNumber === 2)
+    const written = { title: 'The Grounding', posterURL: 'https://elsewhere.example/p.jpg', lockedFields: { title: true, posterURL: true }, manualFields: { title: true } }
+    Object.assign(season2(), written)
+
+    const same = link(['Aground'])
+    same.metadata = '/tv/Tides/metadata.json?hash=9'
+    await settle({ Tides: same, ...own('Undertow') })
+    expect(season2()).toMatchObject(written)
+
+    await sync({ A: { Tides: link(['Undertow']), ...own('Aground') } })
+    expect(season2()).toMatchObject({ title: 'Two', posterURL: 'https://A.example/tv/Undertow/Season%201/season_poster.jpg?hash=1' })
+    expect(season2()).not.toHaveProperty('lockedFields')
+    expect(season2()).not.toHaveProperty('manualFields')
+  })
+
+  it('a season an admin made by hand stays theirs', async () => {
+    await settle({ Tides: link(['Aground']), ...own('Undertow') })
+    Object.assign(docs('FlatSeasons').find((d) => d.seasonNumber === 2), { manualEntry: true, title: 'Mine', lockedFields: { title: true } })
+    await settle({ Tides: link(['Undertow']), ...own('Aground') })
+    expect(docs('FlatSeasons').find((d) => d.seasonNumber === 2)).toMatchObject({ title: 'Mine', lockedFields: { title: true } })
+  })
+
+  it('a document that was set aside and found its place again is forgotten there', async () => {
+    await settle({ Tides: link(['Aground', 'Undertow']) })
+    await settle({ Tides: link(['Undertow', 'Aground']) })
+    expect(places()).toHaveLength(6)
+    expect(docs('EpisodesSetAside')).toEqual([])
+  })
+
   it('an entry an admin made by hand keeps its document', async () => {
     await sync({ A: together() })
     const mine = byId('mid:Tides Again:s01e01')
@@ -444,6 +491,41 @@ describe('two servers', () => {
     expect(first).toHaveLength(6)
     await sync(libraries)
     expect(ids()).toEqual(first)
+  })
+
+  describe('with files of their own for the same season', () => {
+    const merged = () => ({ Tides: show('Tides', { 'Season 1': season('Tides'), 'Season 2': season('Aground', 2) }) })
+    const linked = () => ({ Tides: show('Tides', { 'Season 1': season('Tides'), 'Season 2': season('Undertow', 2) }) })
+
+    it('leave the first one its documents while it is down, and it finds them as they were', async () => {
+      const libraries = { A: merged(), B: linked() }
+      await sync(libraries)
+      await sync(libraries)
+      Object.assign(byId('mid:Aground:s01e01'), REMEMBERED)
+      Object.assign(docs('FlatSeasons').find((d) => d.seasonNumber === 2), { title: 'Mine', lockedFields: { title: true } })
+      const before = JSON.stringify(episodes().filter((e) => e.seasonNumber === 2))
+
+      await sync(libraries, { only: ['B'] })
+      await sync(libraries, { only: ['B'] })
+      const { syncRunId: _run, ...held } = byId('mid:Aground:s01e01')
+      expect(JSON.parse(before)[0]).toMatchObject(JSON.parse(JSON.stringify(held)))
+      expect(docs('EpisodesSetAside')).toEqual([])
+      expect(docs('FlatSeasons').find((d) => d.seasonNumber === 2)).toMatchObject({ title: 'Mine' })
+      // The show is not done: B has yet to say what it says when all are there
+      expect(docs('FlatTVShows')[0].syncGates ?? {}).not.toHaveProperty('B')
+
+      await sync(libraries)
+      expect(byId('mid:Aground:s01e01')).toMatchObject(REMEMBERED)
+    })
+
+    it('do not hold up the show the second one took its season from', async () => {
+      await sync({ A: merged(), B: { Undertow: show('Undertow', { 'Season 1': season('Undertow') }) } })
+      await sync({ A: merged(), B: { Undertow: show('Undertow', { 'Season 1': season('Undertow') }) } })
+      expect(docs('FlatTVShows')).toHaveLength(2)
+      await sync({ A: merged(), B: linked() })
+      expect(docs('FlatTVShows').map((d) => d.originalTitle)).toEqual(['Tides'])
+      expect(places()).toHaveLength(4)
+    })
   })
 
   it('a server that is down takes nothing away', async () => {

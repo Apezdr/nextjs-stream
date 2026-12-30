@@ -115,12 +115,9 @@ export class EpisodeSyncService {
 
       const seasonId = (parentSeason as any)?._id || null
 
-      const movedHere = await this.bringMovedEpisodes(seasonFileData, existingByNumber, {
+      const { movedHere, untouchable } = await this.bringMovedEpisodes(seasonFileData, existingByNumber, {
         originalTitle: showTitle, showTitle: displayTitle, showId, seasonId, seasonNumber,
-      }, (key, fileData) => ownsEpisodeField(
-        episodeLeafPrefixes(showTitle, seasonNumber, key, payload, availability),
-        'videoURL', Boolean(fileData?.videoURL), showTitle, run, availability
-      ))
+      }, payload, { run, availability })
 
       // (The file server's per-episode hashes are no longer fetched here. The
       // episode's skip gate is built from the payload itself — see core/syncGate
@@ -154,6 +151,10 @@ export class EpisodeSyncService {
           continue
         }
 
+        if (untouchable.has(epNum)) {
+          results.push(this.makeResult(`${label}E${epNum}`, run, SyncStatus.Skipped, [], [], { gateLeftOpen: true }))
+          continue
+        }
         const existing = existingByNumber.get(epNum) || null
 
         // Episode skip (core/syncGate): this server's pass over the episode is
@@ -371,6 +372,31 @@ export class EpisodeSyncService {
     return allResults
   }
 
+  /**
+   * Whether a season's number stands for another season than the one stored:
+   * the documents of its episodes are another season's. Asked by the season
+   * pass, which runs before this service has put those right.
+   */
+  async isAnotherSeason(
+    showTitle: string,
+    seasonNumber: number,
+    payload: any,
+    parts: TVPassParts,
+    parentShow: TVShowEntity | null
+  ): Promise<boolean> {
+    const showId = (parentShow as any)?._id
+    if (!showId || parts.run.allEnabledServersProbed !== true) return false
+    const listed = new Map(
+      Object.entries<any>(this.extractSeasonFileData(payload, seasonNumber)?.episodes || {})
+        .map(([key, fileData]) => [this.parseEpisodeNumber(key, fileData), { key, fileData }])
+    )
+    const stored = await this.episodeRepository.findByShowAndSeason(parentShow!.title, seasonNumber, showId)
+    return stored.some((episode) => {
+      const now = listed.get(episode.episodeNumber)
+      return Boolean(now) && this.isReplaced(episode, now!.key, now!.fileData, showTitle, seasonNumber, payload, parts)
+    })
+  }
+
   // ---------------------------------------------------------------------------
   // Private helpers
   // ---------------------------------------------------------------------------
@@ -412,19 +438,24 @@ export class EpisodeSyncService {
    * under it is another one now. The document it had is that other episode's
    * (episodePlan isAnotherEpisode) and is set aside, or its locks, title and
    * dates would pass to this one. The place its episode went to finds it there.
+   * That is only known when every server answered: the document may be the
+   * episode's of a server that is down, and is left exactly as it is until then.
    *
    * @param existingByNumber - This season's documents; put right here
-   * @param ownsVideo - Whether this server has the say over an episode's file
-   * @returns The numbers of the episodes that got a document from elsewhere
+   * @returns `movedHere`: the numbers of the episodes that got a document from
+   *   elsewhere. `untouchable`: those this pass may write nothing for
    */
   private async bringMovedEpisodes(
     seasonFileData: any,
     existingByNumber: Map<number, EpisodeEntity>,
     place: { originalTitle: string; showTitle: string; showId: any; seasonId: any; seasonNumber: number },
-    ownsVideo: (key: string, fileData: any) => boolean
-  ): Promise<Set<number>> {
+    payload: any,
+    parts: TVPassParts
+  ): Promise<{ movedHere: Set<number>; untouchable: Set<number> }> {
     const moved = new Set<number>()
-    if (!place.showId) return moved
+    const untouchable = new Set<number>()
+    const outcome = { movedHere: moved, untouchable }
+    if (!place.showId) return outcome
 
     const missing = new Map<string, number>()
     const replaced: EpisodeEntity[] = []
@@ -432,13 +463,18 @@ export class EpisodeSyncService {
       const episodeNumber = this.parseEpisodeNumber(key, fileData)
       if (episodeNumber === null) continue
       const stored = existingByNumber.get(episodeNumber)
-      const isReplaced = Boolean(stored) && ownsVideo(key, fileData) && isAnotherEpisode(stored!, fileData)
-      if (stored && !isReplaced) continue
-      if (isReplaced) replaced.push(stored!)
+      if (stored) {
+        if (!this.isReplaced(stored, key, fileData, place.originalTitle, place.seasonNumber, payload, parts)) continue
+        if (parts.run.allEnabledServersProbed !== true) {
+          untouchable.add(episodeNumber)
+          continue
+        }
+        replaced.push(stored)
+      }
       const mediaId = resolveMediaId(fileData?.mediaIdentity)
       if (mediaId) missing.set(mediaId, episodeNumber)
     }
-    if (missing.size === 0) return moved
+    if (missing.size === 0) return outcome
 
     // Read before anything is set aside: a failed read changes nothing
     const found = await this.episodeRepository.findByMediaIds([...missing.keys()])
@@ -473,16 +509,33 @@ export class EpisodeSyncService {
         },
       })
     }
-    if (ops.length === 0) return moved
+    if (ops.length === 0) return outcome
 
     await this.episodeRepository.smartBulkUpsert(ops)
+    await this.episodeRepository.dropSetAside(ops.map((op) => op.merged.mediaId as string))
     const stored = await this.episodeRepository.findByShowAndSeason(place.showTitle, place.seasonNumber, place.showId)
     for (const episode of stored) existingByNumber.set(episode.episodeNumber, episode)
     pinoLog.info(
       { show: place.originalTitle, season: place.seasonNumber, episodes: moved.size },
       'Episodes came from another place in the library with their documents'
     )
-    return moved
+    return outcome
+  }
+
+  /** Whether this server has the say over an episode's file, and the document stored for its number is another episode's. */
+  private isReplaced(
+    stored: EpisodeEntity,
+    key: string,
+    fileData: any,
+    showOriginalTitle: string,
+    seasonNumber: number,
+    payload: any,
+    { run, availability }: TVPassParts
+  ): boolean {
+    return isAnotherEpisode(stored, fileData) && ownsEpisodeField(
+      episodeLeafPrefixes(showOriginalTitle, seasonNumber, key, payload, availability),
+      'videoURL', Boolean(fileData?.videoURL), showOriginalTitle, run, availability
+    )
   }
 
   /**

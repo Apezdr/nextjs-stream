@@ -195,19 +195,37 @@ export class EpisodeRepository extends BaseRepository<EpisodeEntity> {
    * Take documents out of the library whose numbers stand for other episodes
    * now. They are kept aside by `mediaId` for a while: the place their own
    * episode went to is gone over at another moment, and after a failure in
-   * another run (findByMediaIds).
+   * another run (findByMediaIds). One whose episode has a document elsewhere
+   * already is not needed.
    */
   async setAside(episodes: EpisodeEntity[]): Promise<void> {
     if (episodes.length === 0) return
     const at = new Date()
+    const ids = episodes.map((episode) => (episode as any)._id)
     try {
-      await this.aside.createIndex({ at: 1 }, { name: 'at_ttl', expireAfterSeconds: SET_ASIDE_TTL_SECONDS })
-      await this.aside.bulkWrite(episodes.map((episode) => ({
-        updateOne: { filter: { _id: episode.mediaId as string }, update: { $set: { episode, at } }, upsert: true },
-      })))
-      await this.collection.deleteMany({ _id: { $in: episodes.map((episode) => (episode as any)._id) } } as any)
+      const elsewhere = await this.collection
+        .find({ mediaId: { $in: episodes.map((episode) => episode.mediaId) }, _id: { $nin: ids } } as any, { projection: { mediaId: 1 } })
+        .toArray()
+      const placed = new Set(elsewhere.map((episode) => episode.mediaId))
+      const homeless = episodes.filter((episode) => !placed.has(episode.mediaId))
+      if (homeless.length > 0) {
+        await this.aside.createIndex({ at: 1 }, { name: 'at_ttl', expireAfterSeconds: SET_ASIDE_TTL_SECONDS })
+        await this.aside.bulkWrite(homeless.map((episode) => ({
+          updateOne: { filter: { _id: episode.mediaId as string }, update: { $set: { episode, at } }, upsert: true },
+        })))
+      }
+      await this.collection.deleteMany({ _id: { $in: ids } } as any)
     } catch (error) {
       throw new DatabaseError(`Failed to set episodes aside: ${error}`)
+    }
+  }
+
+  /** Forget documents set aside, once their episodes have a place again. */
+  async dropSetAside(mediaIds: string[]): Promise<void> {
+    try {
+      await this.aside.deleteMany({ _id: { $in: mediaIds } })
+    } catch (error) {
+      throw new DatabaseError(`Failed to drop episodes set aside: ${error}`)
     }
   }
 
