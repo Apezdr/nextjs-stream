@@ -230,6 +230,12 @@ function mockCollection(dbName, name) {
       }
       return cursor
     },
+    async deleteMany(filter) {
+      const kept = collection.docs.filter((d) => !matches(d, filter))
+      const deletedCount = collection.docs.length - kept.length
+      collection.docs.splice(0, collection.docs.length, ...kept)
+      return { deletedCount }
+    },
     async countDocuments(filter = {}) {
       return collection.docs.filter((d) => matches(d, filter)).length
     },
