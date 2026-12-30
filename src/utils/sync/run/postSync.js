@@ -24,6 +24,7 @@ import { dropTitleHashesOnce } from './dropTitleHashes'
 import { getCurrentSyncRunId, getSyncLockHolder } from './runState'
 import { isCollectionFullyCovered } from './preTag'
 import { cleanupOrphanFilter } from './orphanFilter'
+import { showsWithWaitingEpisodes } from './waitingEpisodes'
 import { requestMediaRevalidation } from '@src/utils/cache/postSyncRevalidation'
 import { visibleEpisodeFilter } from '@src/utils/mediaVisibility'
 
@@ -237,12 +238,14 @@ export async function runAfterSyncJobs({ syncRunId, incompleteReasons = [] }) {
  * @param {Object} [options]
  * @param {string} [options.syncRunId] - The orchestration's syncRunId. The
  *   marker-based path requires this; if absent the cleanup is skipped.
+ * @param {Set<string>} [options.listedEpisodeIds] - The lasting ids of the
+ *   episodes the run's servers list (run/waitingEpisodes)
  * @returns {Promise<Object>} { removed, errors, cache }
  */
  
 export async function runPostSyncCleanup(listings, options = {}) {
   const log = createLogger('FlatSync.PostSyncCleanup')
-  const { syncRunId, preTagCoverage, runStartedAt, allEnabledServersProbed } = options
+  const { syncRunId, preTagCoverage, runStartedAt, allEnabledServersProbed, listedEpisodeIds = new Set() } = options
 
   if (inFlight) {
     log.warn('runPostSyncCleanup already in progress; skipping concurrent invocation')
@@ -375,7 +378,8 @@ export async function runPostSyncCleanup(listings, options = {}) {
       // (flag absent/false) subject to the standard marker-based predicate.
       //
       // This filter feeds BOTH the find() enumeration below and the deleteMany()
-      // calls in Phase E, so the predicate stays identical for find and delete.
+      // calls in Phase E, so the predicate stays identical for find and delete
+      // (Phase A.2 narrows both alike).
       // The Phase B `orphanCount === total` guard remains conservative: excluding
       // manual entries can only shrink orphanCount relative to the
       // estimatedDocumentCount total, so it never deletes more than before.
@@ -386,7 +390,7 @@ export async function runPostSyncCleanup(listings, options = {}) {
       // missing an updatedAt field (legacy) are conservatively left alone.
       const runStart = runStartedAt ? new Date(runStartedAt) : null
       const orphanFilter = cleanupOrphanFilter(syncRunId, runStart)
-      const [movieOrphans, showOrphans, seasonOrphans, episodeOrphans] = await Promise.all([
+      let [movieOrphans, showOrphans, seasonOrphans, episodeOrphans] = await Promise.all([
         deleteEligible.movies
           ? db.collection('FlatMovies')
               .find(orphanFilter, { projection: { _id: 1, title: 1, originalTitle: 1, syncRunId: 1 } })
@@ -399,16 +403,35 @@ export async function runPostSyncCleanup(listings, options = {}) {
           : Promise.resolve([]),
         deleteEligible.tvSeasons
           ? db.collection('FlatSeasons')
-              .find(orphanFilter, { projection: { _id: 1, showTitle: 1, seasonNumber: 1, syncRunId: 1 } })
+              .find(orphanFilter, { projection: { _id: 1, showId: 1, showTitle: 1, seasonNumber: 1, syncRunId: 1 } })
               .toArray()
           : Promise.resolve([]),
         deleteEligible.tvEpisodes
           ? db.collection('FlatEpisodes')
               .find(orphanFilter, {
-                projection: { _id: 1, showId: 1, showTitle: 1, seasonNumber: 1, episodeNumber: 1, syncRunId: 1 },
+                projection: { _id: 1, showId: 1, mediaId: 1, showTitle: 1, seasonNumber: 1, episodeNumber: 1, syncRunId: 1 },
               }).toArray()
           : Promise.resolve([]),
       ])
+
+      // ─── Phase A.2: Leave shows whose episodes have not arrived elsewhere ───
+      // Their documents are the only record of what they hold (waitingEpisodes).
+      const waitingShows = await showsWithWaitingEpisodes(db, { episodeOrphans, showOrphans, listedIds: listedEpisodeIds })
+      let showFilter = orphanFilter
+      let childFilter = orphanFilter
+      if (waitingShows.length > 0) {
+        const waiting = new Set(waitingShows.map(String))
+        showOrphans = showOrphans.filter((show) => !waiting.has(String(show._id)))
+        seasonOrphans = seasonOrphans.filter((season) => !waiting.has(String(season.showId)))
+        episodeOrphans = episodeOrphans.filter((episode) => !waiting.has(String(episode.showId)))
+        showFilter = { ...orphanFilter, _id: { $nin: waitingShows } }
+        childFilter = { ...orphanFilter, showId: { $nin: waitingShows } }
+        log.warn(
+          { syncRunId, shows: waitingShows.length },
+          'Episodes changed place but have not arrived there — keeping the shows they came from until a later run'
+        )
+        span.setAttribute('cleanup.waiting_shows', waitingShows.length)
+      }
 
       // ─── Phase B: Orphan-fraction circuit breaker (per-collection demote) ───
       // Defense-in-depth behind the coverage gate: if a collection's orphan set
@@ -514,9 +537,9 @@ export async function runPostSyncCleanup(listings, options = {}) {
       }
       await Promise.all([
         deleteEligible.movies ? db.collection('FlatMovies').deleteMany(orphanFilter) : Promise.resolve(),
-        deleteEligible.tvShows ? db.collection('FlatTVShows').deleteMany(orphanFilter) : Promise.resolve(),
-        deleteEligible.tvSeasons ? db.collection('FlatSeasons').deleteMany(orphanFilter) : Promise.resolve(),
-        deleteEligible.tvEpisodes ? db.collection('FlatEpisodes').deleteMany(orphanFilter) : Promise.resolve(),
+        deleteEligible.tvShows ? db.collection('FlatTVShows').deleteMany(showFilter) : Promise.resolve(),
+        deleteEligible.tvSeasons ? db.collection('FlatSeasons').deleteMany(childFilter) : Promise.resolve(),
+        deleteEligible.tvEpisodes ? db.collection('FlatEpisodes').deleteMany(childFilter) : Promise.resolve(),
       ])
 
       // ─── Phase E.2: Cascade child deletes for removed shows ─────────────────

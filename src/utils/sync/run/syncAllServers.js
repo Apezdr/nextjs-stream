@@ -5,6 +5,7 @@ import { updateLastSynced } from './lastSynced'
 import { runServerPass } from './serverPass'
 import { LIBRARY_CREDITS_COLLECTION, syncLibraryCredits } from './libraryCredits'
 import { runPostSyncCleanup, runAfterSyncJobs } from './postSync'
+import { listedEpisodeIds } from './waitingEpisodes'
 import { createWrittenMedia } from './writtenMedia'
 import {
   setCurrentSyncRunId,
@@ -528,6 +529,7 @@ export async function syncAllServers(tick, options = {}) {
             // Whether every enabled server answered. Cleanup deletes nothing on a
             // run where one did not (see the every-server gate there).
             allEnabledServersProbed,
+            listedEpisodeIds: listedEpisodeIds(fileServers),
           }
         )
         results.finalAvailabilityResults = finalAvailabilityResults

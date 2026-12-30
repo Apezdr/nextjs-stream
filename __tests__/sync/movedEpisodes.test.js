@@ -98,6 +98,7 @@ jest.mock('@src/utils/sync/run/validateWatchHistory', () => ({
 const { fetchSyncTick, syncAllServers } = require('@src/utils/sync/run/syncAllServers')
 const { getSyncLockHolder } = require('@src/utils/sync/run/runState')
 const { EpisodeRepository } = require('@src/utils/sync/infrastructure/database/EpisodeRepository')
+const { TVShowRepository } = require('@src/utils/sync/infrastructure/database/TVShowRepository')
 const { EpisodeSyncService } = require('@src/utils/sync/domain/tv/EpisodeSyncService')
 
 // ---------------------------------------------------------------- libraries
@@ -288,6 +289,148 @@ describe('a season that is published with another show', () => {
     const result = await sync({ A: library })
     expect(mockAnnounced).toEqual(['Tides S2E3'])
     expect(result.added.episodes).toBe(1)
+  })
+})
+
+describe('a season number that stands for another season now', () => {
+  const OTHER = { ...REMEMBERED, title: 'Another title', initialDiscoveryDate: '2022-01-01T00:00:00.000Z' }
+  const link = (folders) => show('Tides', { 'Season 1': season('Tides'), ...Object.fromEntries(folders.map((folder, i) => [`Season ${i + 2}`, season(folder, i + 2)])) })
+  const own = (folder) => ({ [folder]: show(folder, { 'Season 1': season(folder) }) })
+  /** Twice: the run after one that adds a show also removes what is left. */
+  const settle = async (library) => { await sync({ A: library }); await sync({ A: library }) }
+
+  // The shows are gone over in the order of their names: the one that gets its
+  // season back before the show that had it, and after
+  it.each([['Aground', 'Undertow'], ['Undertow', 'Aground']])('a corrected link (%s, then %s): each episode has its own document', async (wrong, right) => {
+    await settle({ Tides: link([wrong]), ...own(right) })
+    Object.assign(byId(`mid:${wrong}:s01e01`), REMEMBERED)
+    Object.assign(byId(`mid:${right}:s01e01`), OTHER)
+
+    await settle({ Tides: link([right]), ...own(wrong) })
+
+    expect(places().filter((place) => !place.startsWith('Tides S1'))).toEqual([
+      `Tides S2E1 mid:${right}:s01e01`, `Tides S2E2 mid:${right}:s01e02`,
+      `${wrong} S1E1 mid:${wrong}:s01e01`, `${wrong} S1E2 mid:${wrong}:s01e02`,
+    ].sort())
+    expect(byId(`mid:${right}:s01e01`)).toMatchObject(OTHER)
+    expect(byId(`mid:${wrong}:s01e01`)).toMatchObject(REMEMBERED)
+    expect(byId(`mid:${right}:s01e02`)).not.toHaveProperty('lockedFields')
+  })
+
+  // The pass of the show whose link it is, or of the one that has its season back
+  it.each([1, 2])('a corrected link loses nothing when lookup %i of the run fails', async (nth) => {
+    await settle({ Tides: link(['Undertow']), ...own('Aground') })
+    Object.assign(byId('mid:Undertow:s01e01'), REMEMBERED)
+    const { findByMediaIds } = EpisodeRepository.prototype
+    let lookups = 0
+    const look = jest.spyOn(EpisodeRepository.prototype, 'findByMediaIds').mockImplementation(function (ids) {
+      return ++lookups === nth ? Promise.reject(new Error('connection reset')) : findByMediaIds.call(this, ids)
+    })
+    await sync({ A: { Tides: link(['Aground']), ...own('Undertow') } })
+    expect(look.mock.calls.length).toBeGreaterThanOrEqual(2)
+    await settle({ Tides: link(['Aground']), ...own('Undertow') })
+    expect(byId('mid:Undertow:s01e01')).toMatchObject({ seasonNumber: 1, ...REMEMBERED })
+    expect(byId('mid:Aground:s01e01')).not.toHaveProperty('lockedFields')
+  })
+
+  it('a link changed back and forth keeps what was written in between', async () => {
+    await settle({ Tides: link(['Undertow']), ...own('Aground') })
+    await settle({ Tides: link(['Aground']), ...own('Undertow') })
+    Object.assign(byId('mid:Undertow:s01e01'), REMEMBERED)
+    await settle({ Tides: link(['Undertow']), ...own('Aground') })
+    expect(byId('mid:Undertow:s01e01')).toMatchObject({ seasonNumber: 2, ...REMEMBERED })
+  })
+
+  it('two seasons that swap numbers keep their own', async () => {
+    await settle({ Tides: link(['Aground', 'Undertow']) })
+    Object.assign(byId('mid:Aground:s01e01'), REMEMBERED)
+    Object.assign(byId('mid:Undertow:s01e01'), OTHER)
+    await settle({ Tides: link(['Undertow', 'Aground']) })
+    expect(byId('mid:Aground:s01e01')).toMatchObject({ seasonNumber: 3, ...REMEMBERED })
+    expect(byId('mid:Undertow:s01e01')).toMatchObject({ seasonNumber: 2, ...OTHER })
+    expect(places()).toHaveLength(6)
+  })
+
+  it('a season of the show itself starts clean, and the one it had goes back whole', async () => {
+    await sync({ A: together() })
+    const ownSeason = JSON.parse(JSON.stringify(season('Tides', 2, 'Tides two')).replaceAll('Season%201', 'Season%202'))
+    const library = apart()
+    library.Tides = show('Tides', { 'Season 1': season('Tides'), 'Season 2': ownSeason })
+    await settle(library)
+    expect(byId('mid:Tides two:s01e01')).toMatchObject({ seasonNumber: 2 })
+    expect(byId('mid:Tides two:s01e01')).not.toHaveProperty('lockedFields')
+    expect(byId('mid:Tides Again:s01e01')).toMatchObject({ seasonNumber: 1, ...REMEMBERED })
+  })
+
+  it('a folder that lost its id file gets new ids, and its episodes keep their documents', async () => {
+    const { _id } = byId('mid:Tides Again:s01e01')
+    const library = apart()
+    library['Tides Again'].seasons['Season 1'] = season('Tides Again', 1, 'new id')
+    await settle(library)
+    expect(byId('mid:new id:s01e01')).toMatchObject({ _id, ...REMEMBERED })
+  })
+
+  it('an entry an admin made by hand keeps its document', async () => {
+    await sync({ A: together() })
+    const mine = byId('mid:Tides Again:s01e01')
+    mine.manualEntry = true
+    await settle({ Tides: link(['Undertow']) })
+    expect(episodes().find((e) => e._id === mine._id)).toMatchObject({ manualEntry: true, lockedFields: { title: true } })
+  })
+
+  it('only the server whose file it is decides that', async () => {
+    const libraries = { A: { Tides: link(['Aground']) }, B: { Tides: link(['Undertow']) } }
+    await sync(libraries)
+    await sync(libraries)
+    Object.assign(byId('mid:Aground:s01e01'), REMEMBERED)
+    const { _id } = byId('mid:Aground:s01e01')
+    await sync(libraries)
+    expect(byId('mid:Aground:s01e01')).toMatchObject({ _id, ...REMEMBERED })
+    expect(places()).toHaveLength(4)
+  })
+})
+
+describe('a run that fails before an episode has arrived', () => {
+  const failOnce = {
+    'the lookup by id': () => jest.spyOn(EpisodeRepository.prototype, 'findByMediaIds').mockRejectedValueOnce(new Error('connection reset')),
+    'the copy': () => jest.spyOn(EpisodeRepository.prototype, 'smartBulkUpsert').mockRejectedValueOnce(new Error('connection reset')),
+    'the write of the show it moves to': () => jest.spyOn(TVShowRepository.prototype, 'smartUpsert').mockRejectedValueOnce(new Error('connection reset')),
+  }
+  it.each(Object.keys(failOnce))('keeps the document for the next one: %s', async (what) => {
+    const failing = failOnce[what]()
+    await sync({ A: together() })
+    expect(failing).toHaveBeenCalled()
+    expect(places()).toContain('Tides Again S1E1 mid:Tides Again:s01e01')
+    expect(byId('mid:Tides Again:s01e01')).toMatchObject(REMEMBERED)
+    const from = docs('FlatTVShows').find((d) => d.originalTitle === 'Tides Again')
+    expect(docs('FlatSeasons').filter((d) => String(d.showId) === String(from._id))).toHaveLength(1)
+
+    await sync({ A: together() }, { allowSkip: true }) // the next webhook
+
+    expect(byId('mid:Tides Again:s01e01')).toMatchObject({ seasonNumber: 2, ...REMEMBERED })
+    expect(places()).toHaveLength(4)
+    expect(docs('FlatTVShows').map((d) => d.originalTitle)).toEqual(['Tides'])
+    expect(mockAnnounced).toEqual([])
+  })
+
+  it('holds up nothing else: a show that left the library goes', async () => {
+    await sync({ A: { ...apart(), Shores: show('Shores', { 'Season 1': season('Shores') }) } })
+    jest.spyOn(EpisodeRepository.prototype, 'findByMediaIds').mockRejectedValue(new Error('connection reset'))
+    await sync({ A: together() })
+    expect(docs('FlatTVShows').map((d) => d.originalTitle).sort()).toEqual(['Tides', 'Tides Again'])
+    expect(places().some((place) => place.includes('Shores'))).toBe(false)
+  })
+})
+
+describe('which shows wait', () => {
+  const { showsWithWaitingEpisodes, listedEpisodeIds } = require('@src/utils/sync/run/waitingEpisodes')
+
+  it('one that is about to go, whether or not its episodes were counted among those to go', async () => {
+    const from = docs('FlatTVShows').find((d) => d.originalTitle === 'Tides Again')
+    const args = { episodeOrphans: [], showOrphans: [from], listedIds: listedEpisodeIds({ A: { tv: together() } }) }
+    const db = { collection: (name) => mockMongo.collection('Media', name) }
+    expect((await showsWithWaitingEpisodes(db, args)).map(String)).toEqual([String(from._id)])
+    expect(await showsWithWaitingEpisodes(db, { ...args, listedIds: listedEpisodeIds({ A: { tv: {} } }) })).toEqual([])
   })
 })
 
