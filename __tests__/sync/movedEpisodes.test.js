@@ -97,6 +97,8 @@ jest.mock('@src/utils/sync/run/validateWatchHistory', () => ({
 
 const { fetchSyncTick, syncAllServers } = require('@src/utils/sync/run/syncAllServers')
 const { getSyncLockHolder } = require('@src/utils/sync/run/runState')
+const { EpisodeRepository } = require('@src/utils/sync/infrastructure/database/EpisodeRepository')
+const { EpisodeSyncService } = require('@src/utils/sync/domain/tv/EpisodeSyncService')
 
 // ---------------------------------------------------------------- libraries
 
@@ -161,6 +163,9 @@ const REMEMBERED = {
   title: 'What the admin called it', lockedFields: { title: true }, manualFields: { title: true },
 }
 
+/** The same, as the driver hands it out. */
+const REMEMBERED_AS_READ = { ...REMEMBERED, initialDiscoveryDate: new Date(LONG_AGO), createdAt: new Date(LONG_AGO) }
+
 beforeEach(async () => {
   mockMongo = createMemoryMongo()
   globalThis.__syncTickState = null
@@ -200,6 +205,35 @@ describe('a season that is published with another show', () => {
     expect(byId('mid:Tides Again:s01e01')).toMatchObject(REMEMBERED)
   })
 
+  it('is stored whole before the pass goes over it, so a pass that fails then leaves nothing half done', async () => {
+    const old = byId('mid:Tides Again:s01e01')
+    const write = jest.spyOn(EpisodeRepository.prototype, 'smartBulkUpsert')
+    await sync({ A: together() })
+
+    const copy = write.mock.calls.flatMap(([ops]) => ops).find((op) => op.merged.mediaId === old.mediaId)
+    const season2 = docs('FlatSeasons').find((d) => d.seasonNumber === 2)
+    expect(copy).toMatchObject({ existing: null, merged: { ...REMEMBERED_AS_READ, seasonNumber: 2, episodeNumber: 1, originalTitle: 'Tides' } })
+    expect(String(copy.merged.seasonId)).toBe(String(season2._id))
+    expect(copy.merged).not.toHaveProperty('_id')
+    expect(copy.merged).not.toHaveProperty('syncGates')
+  })
+
+  it('counts as a change to the show, not as a new document', async () => {
+    const pass = jest.spyOn(EpisodeSyncService.prototype, 'syncSeason')
+    await sync({ A: together() })
+    const results = (await Promise.all(pass.mock.results.map((r) => r.value))).flat()
+    const moved = results.filter((r) => r.metadata?.seasonNumber === 2)
+    expect(moved.map((r) => r.metadata.documentChanged)).toEqual([true, true])
+    expect(moved.some((r) => r.metadata.created)).toBe(false)
+  })
+
+  it('takes the document that was in the library longest when several have the episode', async () => {
+    const { lockedFields: _locked, manualFields: _manual, ...plain } = byId('mid:Tides Again:s01e01')
+    episodes().unshift({ ...plain, _id: 'a later copy', seasonNumber: 9, title: 'Later', initialDiscoveryDate: '2025-05-05T00:00:00.000Z' })
+    await sync({ A: together() })
+    expect(byId('mid:Tides Again:s01e01')).toMatchObject({ seasonNumber: 2, ...REMEMBERED })
+  })
+
   it('is no news: nobody is told of new episodes, and none count as added', async () => {
     const result = await sync({ A: together() })
     expect(mockAnnounced).toEqual([])
@@ -209,7 +243,11 @@ describe('a season that is published with another show', () => {
   it('settles: the next pass over everything changes nothing', async () => {
     await sync({ A: together() })
     const before = JSON.stringify(episodes().map(({ syncRunId: _run, lastSynced: _at, ...doc }) => doc))
-    await sync({ A: together() })
+    const look = jest.spyOn(EpisodeRepository.prototype, 'findByMediaIds')
+    const changed = together()
+    changed.Tides.metadata = '/tv/Tides/metadata.json?hash=9' // so that the show is not passed over
+    await sync({ A: changed })
+    expect(look).not.toHaveBeenCalled()
     expect(JSON.stringify(episodes().map(({ syncRunId: _run, lastSynced: _at, ...doc }) => doc))).toBe(before)
   })
 
