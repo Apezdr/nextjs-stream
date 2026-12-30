@@ -507,6 +507,26 @@ export function withSeasonNumber<T extends { season_number?: unknown }>(metadata
   return { ...metadata, season_number: seasonNumber }
 }
 
+/** The show folder an episode's file is in, as it is written in the URL. */
+const showFolderOf = (videoURL: unknown) =>
+  typeof videoURL === 'string' ? videoURL.match(/\/tv\/([^/]+)\/[^/]+\/[^/]+$/)?.[1] : undefined
+
+/**
+ * Whether the document stored for an episode's number is another episode's:
+ * it has another lasting id, and its file was in another show's folder.
+ *
+ * The id alone does not say so. A show folder that lost its id file gets new
+ * ids for the episodes it has always had, and those keep their documents. Nor
+ * is a manual entry's document ever taken from it.
+ */
+export function isAnotherEpisode(stored: EpisodeEntity, fileData: any): boolean {
+  const listedId = resolveMediaId(fileData?.mediaIdentity)
+  const storedId = resolveMediaId({ id: stored.mediaId })
+  if (!listedId || !storedId || listedId === storedId || (stored as any).manualEntry === true) return false
+  const [listedFolder, storedFolder] = [showFolderOf(fileData.videoURL), showFolderOf(stored.videoURL)]
+  return Boolean(listedFolder && storedFolder) && listedFolder !== storedFolder
+}
+
 /**
  * The fieldAvailability path prefixes for one episode:
  * `seasons.<seasonKey>.episodes.<episodeKey>`, once per literal season key in
@@ -602,7 +622,7 @@ function serversReportingEpisodeField(
  * (planEpisodeCleanup needs a path, and reconcileCaptions is told not every
  * server answered), so no write can both set and remove a field.
  */
-function ownsEpisodeField(
+export function ownsEpisodeField(
   leafPrefixes: string[],
   field: string,
   hasValue: boolean,
