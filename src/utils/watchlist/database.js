@@ -6,6 +6,7 @@ import { ObjectId } from 'mongodb'
 import { mediaLinkKey } from '@src/utils/media/urlParser'
 import { TMDB_ID_FIELDS, linkedTmdbIds, titlesByTmdbId, tmdbIdFilter } from '@src/utils/media/tmdbIds'
 import { batchResolveMedia } from './mediaResolver.js'
+import { combinedShows, repeatedShowItems, savedAsAnyOf } from './combinedShows.js'
 import { isLibraryMediaId, titleKey } from './playlistMerge.js'
 import { LIBRARY_MISSING_TITLE, asResolvedMedia, untitledLabel } from './tmdbMissing.js'
 import {
@@ -240,11 +241,40 @@ async function hiddenItems(collection, filter, access) {
   return { total: items.length, hiddenIds }
 }
 
-/** A playlist's item count as the viewer sees it: the query it always was for the whole library. */
+/**
+ * The items matching `filter` that repeat a show another of them stands for
+ * (combinedShows.js). No read at all while no show goes by more than one id.
+ */
+async function repeatedItems(collection, filter, access) {
+  if (filter.mediaType === 'movie') return []
+  const shows = await combinedShows(access)
+  if (shows.length === 0) return []
+  const items = await collection
+    .find({ ...filter, ...savedAsAnyOf(shows.flat()) }, { projection: { _id: 1, playlistId: 1, tmdbId: 1 } })
+    .sort({ dateAdded: -1, _id: -1 })
+    .toArray()
+  return repeatedShowItems(items, shows)
+}
+
+/**
+ * What a playlist leaves out for this viewer: what their scope hides, and the
+ * repeats of a combined show. The two never overlap: a combined show is one the
+ * viewer sees. `count` is how many items are left, when the scope's read has
+ * already told; null when a count needs a query of its own.
+ */
+async function leftOutItems(collection, filter, access) {
+  const [scoped, repeats] = await Promise.all([
+    hiddenItems(collection, filter, access),
+    repeatedItems(collection, filter, access),
+  ])
+  const ids = [...(scoped?.hiddenIds ?? []), ...repeats]
+  return { ids, count: scoped ? scoped.total - ids.length : null }
+}
+
+/** A playlist's item count as the viewer sees it: the query it always was when nothing is left out. */
 async function visibleItemCount(watchlistCollection, playlistId, access) {
-  const scoped = await hiddenItems(watchlistCollection, { playlistId }, access)
-  if (!scoped) return watchlistCollection.countDocuments({ playlistId })
-  return scoped.total - scoped.hiddenIds.length
+  const { ids, count } = await leftOutItems(watchlistCollection, { playlistId }, access)
+  return count ?? watchlistCollection.countDocuments({ playlistId, ...(ids.length > 0 ? { _id: { $nin: ids } } : {}) })
 }
 
 /**
@@ -529,9 +559,10 @@ export const getUserWatchlist = cache(async function getUserWatchlist({
 
     if (mediaType) filter.mediaType = mediaType
 
-    // Titles outside the viewer's scope, before anything is counted or paged
-    const scoped = await hiddenItems(collection, filter, access)
-    if (scoped?.hiddenIds.length > 0) filter._id = { $nin: scoped.hiddenIds }
+    // Titles outside the viewer's scope, and a combined show's second item,
+    // before anything is counted or paged
+    const leftOut = await leftOutItems(collection, filter, access)
+    if (leftOut.ids.length > 0) filter._id = { $nin: leftOut.ids }
 
     // Declared out here because batchResolveMedia reads it below. Declared
     // inside the block, it threw a ReferenceError for any internalOnly list
@@ -624,7 +655,7 @@ export const getUserWatchlist = cache(async function getUserWatchlist({
     // Count only query (after applying internalOnly filter if needed)
     if (countOnly) {
       // A scoped viewer's count comes from the items already read
-      return scoped ? scoped.total - scoped.hiddenIds.length : await collection.countDocuments(filter)
+      return leftOut.count ?? (await collection.countDocuments(filter))
     }
 
     // Get playlist for sorting preferences
@@ -972,11 +1003,17 @@ export async function removeFromWatchlist(watchlistId) {
  * global admins; the watchlist page offers Remove and Move on those terms).
  * It used to be only the person who added an item, so a playlist's owner could
  * not remove what an admin or collaborator had put in it.
+ *
+ * A combined show's card stands for every item its playlist has for the show
+ * (combinedShows.js), so those come along: left behind, the next of them would
+ * take the card's place.
  * @returns {Promise<Array<Object>>} Full item documents
  */
 async function findRemovableItems(db, itemObjectIds, user) {
   const userObjectId = new ObjectId(user.id)
-  const items = await db.collection('Watchlist').find({ _id: { $in: itemObjectIds } }).toArray()
+  const collection = db.collection('Watchlist')
+  const named = await collection.find({ _id: { $in: itemObjectIds } }).toArray()
+  const items = [...named, ...(await otherItemsOfTheirShows(collection, named))]
 
   const otherAddersPlaylistIds = [
     ...new Set(
@@ -1005,15 +1042,26 @@ async function findRemovableItems(db, itemObjectIds, user) {
   )
 }
 
+/** The items not in `items` that a playlist of theirs keeps for the same combined show. */
+async function otherItemsOfTheirShows(collection, items) {
+  const shows = items.some((item) => item.mediaType === 'tv') ? await combinedShows(FULL_LIBRARY) : []
+  const wanted = items.flatMap((item) => {
+    const ids = item.mediaType === 'tv' && shows.find((show) => show.includes(Number(item.tmdbId)))
+    return ids ? [{ playlistId: item.playlistId, ...savedAsAnyOf(ids) }] : []
+  })
+  if (wanted.length === 0) return []
+  return collection.find({ $or: wanted, _id: { $nin: items.map((item) => item._id) } }).toArray()
+}
+
 /**
  * Delete the items among `itemObjectIds` that `user` may remove (findRemovableItems).
- * @returns {Promise<number>} How many were deleted
+ * @returns {Promise<number>} How many of the ones named were deleted: a combined show's other items count with its card
  */
 async function deleteRemovableItems(db, itemObjectIds, user) {
   const removable = await findRemovableItems(db, itemObjectIds, user)
   if (removable.length === 0) return 0
   const result = await db.collection('Watchlist').deleteMany({ _id: { $in: removable.map((item) => item._id) } })
-  return result.deletedCount
+  return Math.min(result.deletedCount, itemObjectIds.length)
 }
 
 /**
@@ -1303,12 +1351,14 @@ export async function moveItemsToPlaylist(itemIds, targetPlaylistId) {
 
     // A title the target already holds leaves its old playlist without being
     // moved in as a second copy; moved items count as added now
-    return await mergeItemsIntoPlaylist(
+    const moved = await mergeItemsIntoPlaylist(
       collection,
       { _id: { $in: itemsToMove.map((item) => item._id) } },
       targetPlaylistObjectId,
       { stampDateAdded: true }
     )
+    // A combined show's other items moved with its card, and count with it
+    return Math.min(moved, itemIds.length)
   } catch (error) {
     console.error('Error moving items to playlist:', error)
     if (
